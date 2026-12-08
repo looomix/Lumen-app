@@ -11,8 +11,6 @@ import com.lumen.network.data.WarpProfile
 data class WarpEndpoint(val host: String, val port: Int) {
 
     val label: String get() = "$host:$port"
-
-    fun toWgQuickString(): String = "$host:$port"
 }
 
 /**

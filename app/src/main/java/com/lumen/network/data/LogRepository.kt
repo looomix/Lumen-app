@@ -51,7 +51,13 @@ class LogRepository {
         MARKERS.forEach { marker ->
             val i = out.lowercase().indexOf(marker)
             if (i < 0) return@forEach
-            val valueStart = i + marker.length
+            var valueStart = i + marker.length
+            // 跳过 "Authorization: Bearer <token>" 里的空白与 Bearer 前缀，
+            // 否则只抹掉冒号后面的空格，token 仍留在日志里。
+            while (valueStart < out.length && out[valueStart] == ' ') valueStart++
+            if (out.regionMatches(valueStart, "Bearer ", 0, 7, ignoreCase = true)) {
+                valueStart += 7
+            }
             // 只抹掉凭据本体：遇到空白就停；整行都是凭据时抹到行尾。
             // （原来的 dropWhile 在凭据位于行尾时会吞掉整段尾部文字。）
             val valueEnd = out.indexOfAny(charArrayOf(' ', '\n', '\t'), valueStart)

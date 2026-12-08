@@ -5,12 +5,11 @@ import android.app.Application
 /**
  * 进程入口。
  *
- * 这里**故意不预热 Go 引擎**：liblumenengine.so 和 libwg-go.so 各带一套 Go 运行时，
- * 若先把 lumenengine 载入、随后在 VpnService 里构造 GoBackend 再载入 libwg-go，
- * 实测会在这台机器上稳定地 signal 11（native 段错误）——两套运行时的信号处理/地址空间
- * 初始化顺序反了。v1.4.4 的顺序是 wg-go → lumenengine，一直正常。
+ * 这里**不预热 Go 引擎**：liblumenengine.so 体积 9 MB 左右，加载本身要几十毫秒，
+ * 而只有真正开启隧道时才需要它；提前加载只会拖慢冷启动，也会让只浏览界面的
+ * 进程无谓地背上一套 Go 运行时。
  *
- * 所以预热挪到 [com.lumen.network.core.LumenVpnService] 里，在 GoBackend 构造完成之后再做，
- * 既保住「第二次连接不再卡半秒」，也不碰这条死亡顺序。
+ * 引擎在 LumenVpnService 的 IO 协程里按需加载（GoEngine.available 是 lazy 的），
+ * 失败会走「三条通道均不可用」的明确报错，不会在 JNI 调用点直接崩。
  */
 class LumenApp : Application()

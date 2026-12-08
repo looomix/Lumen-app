@@ -53,9 +53,11 @@ data class AppLog(
 data class AppEntry(val packageName: String, val label: String)
 
 /**
- * 应用设置。WARP 全流量模式下可调的只有主题与开机自连：
- * 路由范围、DNS、MTU、分应用控制在单一数据面里没有第二种选择，代码里直接按最优值写死，
- * 不再提供「调了也不生效」的开关。
+ * 应用设置。
+ *
+ * 数据面固定为「Cloudflare WARP 全流量」，可调的是主题、开机自连、连接协议，
+ * 以及 1.5.0 起的出口策略：连接前测速、DNS 服务器、分应用代理。
+ * MTU 不交给用户：由引擎在握手时实测，之后只读展示。
  */
 data class LumenSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
@@ -81,7 +83,9 @@ data class LumenSettings(
     /** 按网络指纹缓存的入口测速结果（JSON 字符串）。 */
     val masqueRankByNet: Map<String, String> = emptyMap(),
     /** 连接前是否做入口测速。 */
-    val probeBeforeConnect: Boolean = true
+    val probeBeforeConnect: Boolean = true,
+    /** 是否已确认首次启动的免责声明。 */
+    val disclaimerAccepted: Boolean = false
 ) {
     val protocolMode: Protocol get() = Protocol.from(protocol)
     fun dnsServers(): List<String> =
@@ -112,25 +116,6 @@ data class WarpProfile(
         .put("endpoint", endpoint)
         .toString()
 
-    /**
-     * wg-quick 文本，交给 Config.parse 使用。
-     * @param endpointOverride 用候选端点替代注册返回的端点，供 [com.lumen.network.core.WarpConnector] 逐个试连
-     */
-    fun toWgQuick(endpointOverride: String? = null): String = buildString {
-        appendLine("[Interface]")
-        appendLine("PrivateKey = $privateKey")
-        appendLine("Address = $addressV4/32")
-        if (addressV6.isNotBlank()) appendLine("Address = $addressV6/128")
-        appendLine("DNS = 1.1.1.1, 1.0.0.1")
-        appendLine("MTU = 1280")
-        appendLine()
-        appendLine("[Peer]")
-        appendLine("PublicKey = $peerPublicKey")
-        appendLine("AllowedIPs = 0.0.0.0/0, ::/0")
-        appendLine("Endpoint = ${endpointOverride ?: endpoint}")
-        appendLine("PersistentKeepalive = 25")
-    }
-
     companion object {
         fun fromJson(raw: String): WarpProfile? = try {
             val o = org.json.JSONObject(raw)
@@ -154,6 +139,5 @@ enum class ConnState(val label: String) {
     PREPARING("正在准备"),
     CONNECTING("正在连接"),
     CONNECTED("已连接"),
-    DISCONNECTING("正在断开"),
     ERROR("连接失败")
 }

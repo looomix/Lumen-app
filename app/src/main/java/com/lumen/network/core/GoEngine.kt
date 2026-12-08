@@ -3,7 +3,7 @@ package com.lumen.network.core
 import org.json.JSONObject
 
 /**
- * Go 引擎门面（MASQUE H3/H2）。
+ * Go 引擎门面（MASQUE H3/H2 + WireGuard 兜底，同一份 liblumenengine）。
  *
  * 设计上刻意只做同步调用、不做任何 Java 回调：
  * 引擎把状态、日志、流量都放在 native 侧的全局变量里，Kotlin 侧轮询取走。
@@ -27,7 +27,8 @@ object GoEngine {
 
     /**
      * 库是否加载成功。没加载成功时调用任何 native 方法都会直接崩，必须先看这个。
-     * 首次访问会触发 System.loadLibrary，由 LumenApp 在启动时预热。
+     * 首次访问会触发 System.loadLibrary；不在 Application 预热，
+     * 第一次真正拨号（或需要 keyPair/register）时才加载，加载失败由 [available] 兜住。
      */
     val available: Boolean by lazy {
         try {
@@ -58,7 +59,7 @@ object GoEngine {
      * 连接前入口测速：返回 {"mtu":1360,"rank":"h3|ip|port|ms\n...","results":[...]}。
      * 失败返回 "ERR: …"。会做 QUIC/TLS 握手，必须在 IO 线程调用。
      */
-    external fun nativeProbe(profileJson: String, udpFd: Int, budgetMs: Int): String
+    external fun nativeProbe(profileJson: String, udpFd: Int, tcpFd: Int, budgetMs: Int, mode: String): String
 
     /** 立即换下一个入口（不重开 VpnService、不换 TUN）。空串表示成功。 */
     external fun nativeRotate(): String
@@ -70,9 +71,9 @@ object GoEngine {
     }
 
     /** 解析 nativeProbe 的返回；失败返回 null。 */
-    fun probe(profileJson: String, udpFd: Int, budgetMs: Int = 3000): JSONObject? {
+    fun probe(profileJson: String, udpFd: Int, tcpFd: Int, budgetMs: Int = 3000, mode: String = "auto"): JSONObject? {
         val raw = try {
-            nativeProbe(profileJson, udpFd, budgetMs)
+            nativeProbe(profileJson, udpFd, tcpFd, budgetMs, mode)
         } catch (_: Throwable) {
             return null
         }

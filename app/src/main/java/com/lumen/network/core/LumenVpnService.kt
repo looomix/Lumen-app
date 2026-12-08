@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -46,10 +47,9 @@ import kotlinx.coroutines.withContext
  * 全流量隧道服务。
  *
  * 连接顺序（自上而下，前一条通了就不再往下走）：
- *   1. MASQUE-H2 —— TCP/443 上的 CONNECT-IP。蜂窝网络普遍封 UDP，但 TCP/443 一定放行，
- *      这是「打不开谷歌」现场唯一可行的一条路，实现放在 Go 引擎里。
- *   2. MASQUE-H3 —— UDP/443。网络允许 UDP 时延迟更低，由引擎在同一条隧道内自动降级/升级。
- *   3. WARP over WireGuard —— UDP/2408 等端口。国内多数蜂窝网络已封，作为最后的兜底。
+ *   1. MASQUE —— 「自动」模式下 H3（UDP 443）与 H2（TCP 443）并行竞速，先出首包者胜；
+ *      用户也可以手动指定只走其中一条。引擎内部还会在入口池里按实测延迟逐个补位。
+ *   2. WARP over WireGuard —— MASQUE 全部失败后在同一个 Go 引擎里切过去，也是最后的兜底。
  *
  * 三条通道共用「Cloudflare WARP 出口」，界面上是同一个开关，用户不需要选协议。
  */
@@ -67,7 +67,6 @@ class LumenVpnService : VpnService() {
     /** 连接流程正在跑，用于阻止重复点击。 */
     @Volatile private var connecting = false
     @Volatile private var currentChannelId: String? = null
-    @Volatile private var settingsCache: LumenSettings? = null
 
     private var channelStore: ChannelStore? = null
 
@@ -83,6 +82,11 @@ class LumenVpnService : VpnService() {
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     /** MASQUE 的 TUN。整条 MASQUE 生命周期只有这一块，隧道重连不碰它。 */
     private var tun: ParcelFileDescriptor? = null
+    /** 当前 TUN 的 MTU；0 表示没有 TUN。用于判断是否需要重建。 */
+    private var tunMtu = 0
+    /** 当前 TUN 绑定的 v4/v6 地址；地址变了也必须重建，否则新引擎会拿着旧地址发包。 */
+    private var tunV4 = ""
+    private var tunV6 = ""
     /** 当前一代受保护的传输 socket。 */
     private var transport: MasqueTransport? = null
 
@@ -97,10 +101,8 @@ class LumenVpnService : VpnService() {
                 NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
             )
         }
-        // 两个 Go 运行时（libwg-go 与 liblumenengine）不能共存于同一进程：
-        // 谁后载入，谁就接管 SIGSEGV 处理，另一套内核一跑就崩。
-        // 所以这里不做任何预热——只有真正要跑 MASQUE 时才去碰 GoEngine（见 connectFlow），
-        // 选 WireGuard 的进程则永远不载入 liblumenengine。
+        // 1.5.x 只有一套 Go 运行时：liblumenengine 同时承载 MASQUE 与 WireGuard，
+        // 不再有 libwg-go。这里不做预热，第一次真正要拨号时才加载（见 GoEngine）。
         // 网络一换（Wi-Fi → 蜂窝、换卡、飞行模式恢复），底层 socket 立即失效。
         // 只靠 60 秒一次的探活要连失败 3 次才反应，这里直接通知守护循环重建。
         runCatching {
@@ -120,8 +122,8 @@ class LumenVpnService : VpnService() {
     }
 
     /** 显式拆除：三条通道全关，可重复调用。 */
-    fun teardown() {
-        closeMasque("用户断开")
+    fun teardown(reason: String = "用户断开") {
+        closeMasque(reason)
         if (wgUp) {
             // WireGuard 也跑在同一个 Go 引擎里，nativeStop 会把两套会话都收掉。
             stopEngine()
@@ -278,7 +280,6 @@ class LumenVpnService : VpnService() {
      * 任何一步成功都会一直运行到用户断开或网络彻底不可用。
      */
     private suspend fun connectFlow(store: SettingsStore, settings: LumenSettings) {
-        settingsCache = settings
         try {
             // 用户手动选了 WireGuard：跳过 MASQUE 直接起 GUI 引擎里的 WG 会话。
             if (settings.protocolMode == Protocol.WG) {
@@ -374,9 +375,11 @@ class LumenVpnService : VpnService() {
 
             // 连接前测速：同一个受保护的 UDP socket，顺序探 4–8 个入口，
             // 同时顺便量出这条路径能承载的 MTU。有缓存且未过期就跳过。
-            if (settings.probeBeforeConnect && mode != Protocol.H2.key && rank.isBlank() && tr.udpFd > 0) {
+            if (settings.probeBeforeConnect && rank.isBlank() && (tr.udpFd > 0 || tr.tcpFd > 0)) {
                 _hint.value = "正在测速选择最优入口…"
-                val probe = withContext(Dispatchers.IO) { GoEngine.probe(profileJson, tr.udpFd, 3000) }
+                val probe = withContext(Dispatchers.IO) {
+                    GoEngine.probe(profileJson, tr.udpFd, tr.tcpFd, 3000, mode)
+                }
                 if (probe != null) {
                     val pm = probe.optInt("mtu", 0)
                     if (pm in DEFAULT_MTU..MAX_MTU) mtu = pm
@@ -388,7 +391,7 @@ class LumenVpnService : VpnService() {
                 }
             }
 
-            val pfd = ensureTunV4(prof.v4, mtu, settings)
+            val pfd = ensureTun(prof.v4, prof.v6, mtu, settings)
             if (pfd == null) {
                 closeTransport()
                 return everConnected
@@ -509,12 +512,31 @@ class LumenVpnService : VpnService() {
     /**
      * 网络指纹：蜂窝统一归成 cell（rmnet_data0/3 会随卡槽变化），Wi-Fi 归成 wifi。
      *
+     * 不能只看 activeNetwork：隧道建立后默认网络就是 VPN 自己（tun0），
+     * 拿它做 key 会让「按网络记忆入口」全部落到同一个桶里。这里显式跳过
+     * TRANSPORT_VPN，Wi-Fi 优先于蜂窝（手机插卡时两张网会同时在线）。
+     *
      * 只用 LinkProperties.interfaceName —— 读 SSID 需要定位权限，为了记一个入口不值得。
      */
+    @Suppress("DEPRECATION") // allNetworks 是唯一能同步枚举「物理网 + VPN 网」的 API；回调方案要额外维护状态
     private fun networkKey(): String {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return "default"
-        val network = cm.activeNetwork ?: return "default"
-        val iface = runCatching { cm.getLinkProperties(network)?.interfaceName }.getOrNull() ?: return "default"
+        val networks = cm.allNetworks
+        fun capsOf(n: Network) = cm.getNetworkCapabilities(n)
+        val wifi = networks.firstOrNull { n ->
+            val caps = capsOf(n) ?: return@firstOrNull false
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        val cell = networks.firstOrNull { n ->
+            val caps = capsOf(n) ?: return@firstOrNull false
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        val chosen = wifi ?: cell ?: cm.activeNetwork ?: return "default"
+        val iface = runCatching { cm.getLinkProperties(chosen)?.interfaceName }.getOrNull() ?: return "default"
         return when {
             iface.startsWith("rmnet") -> "cell"
             iface.startsWith("wlan") -> "wifi"
@@ -558,6 +580,12 @@ class LumenVpnService : VpnService() {
             }
             val st = GoEngine.state()
             if (st.failed || st.stopped) return st.info.ifBlank { "引擎报告通道中断" }
+            // 「换入口」由引擎内部重拨，Kotlin 不参与拨号；这里把引擎的新入口同步到界面，
+            // 否则首页会一直停在换之前那条 4500/21384ms 的记录。
+            if (st.connected && st.info.isNotBlank() && st.info != _liveEndpoint.value) {
+                _liveEndpoint.value = st.info
+                logs.add("INFO", "MASQUE", "当前入口：${st.info}")
+            }
 
             if (SystemClock.elapsedRealtime() - lastProbe >= 60_000) {
                 lastProbe = SystemClock.elapsedRealtime()
@@ -616,8 +644,12 @@ class LumenVpnService : VpnService() {
         closeTransport()
         runCatching { tun?.close() }
         tun = null
+        tunMtu = 0
+        tunV4 = ""
+        tunV6 = ""
         masqueUp = false
         _liveEndpoint.value = ""
+        _liveMtu.value = DEFAULT_MTU
         if (had) logs.add("INFO", "MASQUE", "MASQUE 隧道已关闭（$reason）")
     }
 
@@ -664,7 +696,7 @@ class LumenVpnService : VpnService() {
             val endpoint = ladder[cursor.mod(ladder.size)]
             _hint.value = "正在建立 WireGuard 通道 · ${endpoint.label}"
 
-            val pfd = ensureTunV4(profile.addressV4, DEFAULT_MTU, settings) ?: return everConnected
+            val pfd = ensureTun(profile.addressV4, profile.addressV6, DEFAULT_MTU, settings) ?: return everConnected
             val started = GoEngine.nativeStart(
                 pfd.fd, DEFAULT_MTU, "wg", profile.toJson(), -1, -1, endpoint.host + ":" + endpoint.port, ""
             )
@@ -749,11 +781,16 @@ class LumenVpnService : VpnService() {
     }
 
     /** 起一条干净的 TUN（WireGuard 与 MASQUE 共用；地址从档案里取）。 */
-    private fun ensureTunV4(v4: String, mtu: Int, settings: LumenSettings): ParcelFileDescriptor? {
+    private fun ensureTun(v4: String, v6: String, mtu: Int, settings: LumenSettings): ParcelFileDescriptor? {
         tun?.let { old ->
-            if (old.fd >= 0) return old
+            // MTU / 地址变化必须重建 TUN：Builder 只在 establish() 时生效，
+            // 复用旧 fd 会让「退回小 MTU」或「换账号后的新地址」变成无效动作。
+            if (old.fd >= 0 && tunMtu == mtu && tunV4 == v4 && tunV6 == v6) return old
             runCatching { old.close() }
             tun = null
+            tunMtu = 0
+            tunV4 = ""
+            tunV6 = ""
         }
         val pfd = try {
             val builder = Builder()
@@ -762,18 +799,32 @@ class LumenVpnService : VpnService() {
                 .addAddress(InetAddress.getByName(v4), 32)
                 .addRoute(InetAddress.getByName("0.0.0.0"), 0)
 
+            // IPv6 必须一起处理：只加 v4 路由时，Android 会把应用的 v6 流量
+            // 直接放回物理网络（真实 IPv6 出口 IP 就这样漏出去，实测 ipify
+            // 返回 240e:…）。有 v6 地址就把 ::/0 也送进隧道；没有地址仍加一条
+            // 黑洞路由，宁可让 v6 站点走不通，也不把真实地址暴露给目标站。
+            if (v6.isNotBlank()) {
+                builder.addAddress(InetAddress.getByName(v6), 128)
+            }
+            builder.addRoute(InetAddress.getByName("::"), 0)
+
             // DNS：默认走 Cloudflare，也可以换成 Google / AliDNS。
             // 这些查询在隧道里是明文 UDP，由 WARP 出口转发。
             settings.dnsServers().forEach { runCatching { builder.addDnsServer(it) } }
 
             // 分应用代理：include = 只让选中的应用走隧道；exclude = 选中的应用直连。
-            // 自己永远要放进 include 名单里，否则服务自己的控制流量会被 TUN 绕进去。
+            // include 模式把本应用也加进去：探活和出口 IP 必须经隧道，否则读到的是
+            // 物理网络地址。exclude 模式无法同时 include 自己，本应用只能直连，
+            // 出口 IP 在该模式下不具参考意义（README「已知限制」写明了这一点）。
             val apps = settings.splitApps.filter { it.isNotBlank() }
             when (settings.splitMode) {
                 "include" -> {
                     if (apps.isEmpty()) {
                         logs.add("WARN", "VPN", "分应用代理选中列表为空，按全流量处理")
                     } else {
+                        // 本应用也要进 include：否则界面的 204 探活与「出口 IP」
+                        // 走的是物理网络，会显示真实 IP，并且隧道坏了也探不出来。
+                        runCatching { builder.addAllowedApplication(packageName) }
                         apps.forEach { pkg -> runCatching { builder.addAllowedApplication(pkg) } }
                     }
                 }
@@ -795,9 +846,12 @@ class LumenVpnService : VpnService() {
             return null
         }
         tun = pfd
+        tunMtu = mtu
+        tunV4 = v4
+        tunV6 = v6
         logs.add(
             "INFO", "VPN",
-            "隧道接口已建立 · $v4/32 · MTU $mtu · DNS ${settings.dnsServer} · 分应用 ${settings.splitMode}"
+            "隧道接口已建立 · $v4/32 · v6 ${v6.ifBlank { "黑洞" }} · MTU $mtu · DNS ${settings.dnsServer} · 分应用 ${settings.splitMode}"
         )
         return pfd
     }
@@ -805,6 +859,9 @@ class LumenVpnService : VpnService() {
     private fun closeTun() {
         runCatching { tun?.close() }
         tun = null
+        tunMtu = 0
+        tunV4 = ""
+        tunV6 = ""
     }
 
     /** 轮询引擎状态直到 connected / failed，返回引擎给的 protocol+endpoint 描述。 */
@@ -893,8 +950,23 @@ class LumenVpnService : VpnService() {
             .build()
     }
 
+    /** 系统或另一个 VPN 撤销了本应用的 VPN 授权。 */
+    override fun onRevoke() {
+        logs.add("WARN", "VPN", "VPN 授权已被系统撤销")
+        runCatching { teardown("VPN 授权被撤销") }
+        _hint.value = "VPN 授权已撤销，请重新连接"
+        _state.value = ConnState.ERROR
+        stopSelf()
+        super.onRevoke()
+    }
+
     override fun onDestroy() {
         if (instance === this) instance = null
+        // 系统撤销 VPN / 回收服务时也必须停协程与引擎：否则 scope 还活着，
+        // connectFlow 的 while(serviceAlive) 会一直重连，把一个已销毁的
+        // Service 实例和 TUN 泄漏在后台。
+        runCatching { teardown("服务销毁") }
+        scope.cancel()
         // 连接还没建完就被系统收走（例如隧道被断开、用户从系统设置里停了 VPN），
         // 不能静默回到 IDLE，否则界面看起来像「点了没反应」。
         val pending = _state.value == ConnState.PREPARING || _state.value == ConnState.CONNECTING

@@ -3,6 +3,8 @@ package com.lumen.network.core
 import com.lumen.network.data.QualitySnapshot
 import com.lumen.network.data.SpeedSample
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.URL
@@ -16,9 +18,12 @@ import kotlin.math.sqrt
  */
 object NetworkProbe {
     private val LATENCY_TARGETS = listOf(
-        "https://www.baidu.com/favicon.ico",
+        // 先测 Cloudflare 自己的 trace：它和隧道同侧，测到的是「到出口」的延迟。
+        // 原来把百度放第一位，隧道里访问国内站点要绕一圈，稳定显示 3–4 秒，
+        // 看起来像隧道很慢，其实是测量目标选错了。
         "https://cloudflare.com/cdn-cgi/trace",
-        "https://api.ipify.org?format=text"
+        "https://api.ipify.org?format=text",
+        "https://www.baidu.com/favicon.ico"
     )
     private const val SPEED_URL = "https://speed.cloudflare.com/__down?bytes=262144"
 
@@ -30,12 +35,19 @@ object NetworkProbe {
         val latencies = ArrayList<Int>(ROUNDS)
         var fails = 0
         repeat(ROUNDS) {
-            val t = System.currentTimeMillis()
-            // 连续两次全部目标都不可达就认网络已断：后面的轮次直接记丢包，
-            // 否则要白跑 4 轮 × 3 个境外站点 × 3 秒超时（最坏 36 秒）。
-            val ok = if (fails >= 2) false else LATENCY_TARGETS.any { httpPing(it, 3_000) }
+            // 3 个目标并行测一轮，取最快的一个作为本轮延迟。
+            // 串行时只要第一个目标（cloudflare trace 有 302 跳转）慢，整轮就会被它拖到 2 秒以上；
+            // 这里只关心「隧道到出口的往返」，取最小值更能反映链路本身。
+            var best = -1
+            if (fails < 2) {
+                val results = LATENCY_TARGETS.map { target ->
+                    async(Dispatchers.IO) { httpPing(target, 3_000) }
+                }.awaitAll().filter { it > 0 }
+                best = results.minOrNull() ?: -1
+            }
+            val ok = best >= 0
             fails = if (ok) 0 else fails + 1
-            val ms = if (ok) (System.currentTimeMillis() - t).toInt() else DOWN_MS
+            val ms = if (ok) best else DOWN_MS
             latencies.add(ms)
             onSample(SpeedSample(System.currentTimeMillis(), ms.toDouble()))
         }
@@ -54,7 +66,9 @@ object NetworkProbe {
             val conn = URL(SPEED_URL).openConnection() as HttpsURLConnection
             conn.connectTimeout = 5_000
             conn.readTimeout = 8_000
+            conn.useCaches = false
             conn.setRequestProperty("User-Agent", "Lumen/1.0 (Android)")
+            conn.setRequestProperty("Connection", "close")
             val size = conn.inputStream.use { it.readBytes() }.size
             val seconds = (System.currentTimeMillis() - t).coerceAtLeast(1) / 1000.0
             throughput = size * 8.0 / 1_000_000.0 / seconds
@@ -72,8 +86,10 @@ object NetworkProbe {
             conn.connectTimeout = timeout
             conn.readTimeout = timeout
             conn.requestMethod = "GET"
+            conn.useCaches = false
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", "Lumen/1.1 (Android)")
+            conn.setRequestProperty("Connection", "close")
             conn.responseCode
         } catch (_: Exception) {
             0
@@ -82,20 +98,24 @@ object NetworkProbe {
         }
     }
 
-    private fun httpPing(url: String, timeout: Int): Boolean {
+    /** @return 该次请求的 RTT（毫秒），失败返回 -1。 */
+    private fun httpPing(url: String, timeout: Int): Int {
         var conn: HttpsURLConnection? = null
+        val t = System.currentTimeMillis()
         return try {
             conn = URL(url).openConnection() as HttpsURLConnection
             conn.connectTimeout = timeout
             conn.readTimeout = timeout
             conn.requestMethod = "GET"
+            conn.useCaches = false
             conn.instanceFollowRedirects = true
             conn.setRequestProperty("Range", "bytes=0-0")
             conn.setRequestProperty("User-Agent", "Lumen/1.0 (Android)")
+            conn.setRequestProperty("Connection", "close")
             conn.inputStream.use { it.read() }
-            true
+            (System.currentTimeMillis() - t).toInt()
         } catch (_: Exception) {
-            false
+            -1
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
@@ -116,28 +136,6 @@ object NetworkProbe {
 
         val cn = fetchText("https://myip.ipip.net", 5_000)
         Regex("[0-9a-fA-F:.]{7,}").find(cn ?: "")?.value ?: "未知"
-    }
-
-    /**
-     * 隧道内数据面探测：在隧道里对 1.1.1.1:443 做一次完整 TLS 握手，成功才算真的能上网。
-     *
-     * 直接连 IP、只带 SNI，不做域名解析——隧道刚起来时解析会卡到系统超时。
-     * 相比发一个 UDP DNS 包，TLS 握手会真的把几百字节发出去，
-     * 能顺带暴露「小包通、大包被吞」这类 MTU / 链路问题（手机上很常见）。
-     */
-    suspend fun tunnelTlsProbe(timeoutMs: Int = 2_500): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val raw = java.net.Socket()
-            raw.connect(java.net.InetSocketAddress(InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)), 443), timeoutMs)
-            val ssl = (javax.net.ssl.SSLContext.getDefault().socketFactory
-                .createSocket(raw, "one.one.one.one", 443, true)) as javax.net.ssl.SSLSocket
-            ssl.soTimeout = timeoutMs
-            ssl.startHandshake()
-            ssl.close()
-            true
-        } catch (_: Exception) {
-            false
-        }
     }
 
     /**
@@ -164,8 +162,10 @@ object NetworkProbe {
             conn = URL(url).openConnection() as HttpsURLConnection
             conn.connectTimeout = timeout
             conn.readTimeout = timeout
+            conn.useCaches = false
             conn.instanceFollowRedirects = true
             conn.setRequestProperty("User-Agent", "Lumen/1.0 (Android)")
+            conn.setRequestProperty("Connection", "close")
             conn.inputStream.bufferedReader().use { it.readText().take(maxChars) }
         } catch (_: Exception) {
             null
@@ -180,3 +180,4 @@ object NetworkProbe {
     }
 
 }
+

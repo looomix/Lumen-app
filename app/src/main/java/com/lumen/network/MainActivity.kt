@@ -9,14 +9,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -25,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,12 +45,15 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.lumen.network.data.Keys
 import com.lumen.network.ui.MainViewModel
 import com.lumen.network.ui.screens.HomeScreen
 import com.lumen.network.ui.screens.SettingsScreen
 import com.lumen.network.ui.screens.ToolsScreen
 import com.lumen.network.ui.theme.LumenTheme
 import com.lumen.network.ui.theme.LocalLumenColors
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -74,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by vm.settings.collectAsStateWithLifecycle()
+            val settingsLoaded by vm.settingsLoaded.collectAsStateWithLifecycle()
             val snackbar = remember { SnackbarHostState() }
             LaunchedEffect(Unit) {
                 vm.permissionRequests.collect { intent -> vpnPermission.launch(intent) }
@@ -83,12 +93,68 @@ class MainActivity : ComponentActivity() {
             }
             LumenTheme(themeMode = settings.theme) {
                 AppContent(vm, snackbar)
+                if (settingsLoaded && !settings.disclaimerAccepted) {
+                    DisclaimerGate(
+                        onAccept = {
+                            lifecycleScope.launch { vm.update(Keys.disclaimerAccepted, true) }
+                        },
+                        onDecline = { finishAffinity() }
+                    )
+                }
             }
         }
     }
 }
 
 private data class Tab(val route: String, val icon: ImageVector, val label: String)
+
+/**
+ * 首次启动的免责声明闸门：不同意就不进主界面。
+ *
+ * 放在 MainActivity 而不是某个页面，是为了保证「用户一定看见过」，
+ * 而不是藏在设置页第 5 屏、连接之后才可能被翻到。
+ */
+@Composable
+private fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDecline,
+        title = { Text("使用前请阅读", fontSize = 16.sp) },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    "Lumen 是开源的 Cloudflare WARP 客户端，只负责把本机流量转发到 Cloudflare 的出口，" +
+                        "不提供、不运营任何代理服务或网络接入服务。",
+                    fontSize = 13.sp
+                )
+                Text(
+                    "\n请确认：你仅在遵守所在地法律法规、运营商条款与 Cloudflare 服务条款的前提下使用本软件；" +
+                        "不将其用于任何违法用途；因使用本软件产生的一切后果由你自行承担。",
+                    fontSize = 13.sp
+                )
+                Text(
+                    "\n软件按“现状”提供，不附带任何明示或暗示的担保，包括但不限于可用性、特定用途适用性与不侵权担保。" +
+                        "作者不对连接中断、数据损失或第三方服务变更负责。",
+                    fontSize = 13.sp
+                )
+                Text(
+                    "\n本软件不收集分析数据、不接第三方 SDK；日志只保存在本机内存并在写入前脱敏。" +
+                        "完整条款见项目 README 的「免责声明」章节。",
+                    fontSize = 13.sp
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onAccept) { Text("我已阅读并同意") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDecline) { Text("不同意并退出") }
+        }
+    )
+}
 
 /**
  * 页面切换使用单一的 tab 状态，而不是导航回退栈：

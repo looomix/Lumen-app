@@ -50,10 +50,9 @@ import com.lumen.network.ui.theme.LocalLumenColors
 import kotlinx.coroutines.launch
 
 /**
- * 设置页只留真正有作用的三件事：外观、开机自连、WARP 账号。
+ * 设置页：外观、连接、连接协议、出口与分流（测速 / DNS / 分应用）、WARP 账号、关于。
  *
- * 路由范围、DNS、MTU、分应用控制、本地代理、上游 SOCKS5 已经删除——
- * WARP 全流量模式只有一种走法，把它们做成开关只会制造「调了没变化」的错觉。
+ * 所有开关都直接作用在数据面上，不存在「调了也不生效」的占位项。
  */
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -205,7 +204,9 @@ fun SettingsScreen(vm: MainViewModel) {
                             SettingLine("版本", "Lumen ${com.lumen.network.BuildConfig.VERSION_NAME} (${com.lumen.network.BuildConfig.VERSION_CODE}) · 三通道")
                             SettingLine("数据面", "MASQUE H3 / H2 / WireGuard，可切换")
                             SettingLine("权限", "仅 VPN 服务，无存储、无定位、无通讯录")
-                            SettingLine("日志", "只在本机，脱敏后保存")
+                            SettingLine("日志", "只在本机内存，脱敏后最多 300 条")
+                            SettingLine("许可", "MIT · 仅供个人学习与研究")
+                            SettingLine("免责声明", "见首页底部与 README")
                             if (updateTag != null) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(vertical = 6.dp)

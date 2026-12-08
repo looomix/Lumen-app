@@ -51,7 +51,6 @@ object WarpClient {
 
         log("INFO", "WARP", "正在注册 WARP 账号…")
         val raw = http("POST", REG, body.toString(), null)
-        log("INFO", "WARP", "注册响应：${raw.take(360)}")
         val res = JSONObject(raw)
         if (!res.optBoolean("success", true)) {
             throw IllegalStateException("注册被拒绝：${res.optJSONArray("errors")?.toString().orEmpty().take(160)}")

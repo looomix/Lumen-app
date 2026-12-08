@@ -1,11 +1,11 @@
 # ---------------------------------------------------------------------------
-# Lumen 1.4.4 · R8 规则
+# Lumen 1.5.1 · R8 规则
 #
 # 三类东西必须原样保留，否则 release 包会「装得上、一连就崩」：
 #   1. JNI 类：native 方法的符号名是 Java_com_lumen_network_core_GoEngine_nativeXxx，
 #      类名或方法名被混淆，System.loadLibrary 之后一次调用就 UnsatisfiedLinkError。
 #   2. 系统按名字实例化的组件：VpnService / TileService / Receiver / Activity。
-#   3. WireGuard 的 GoBackend：它通过 JNI 回调 Kotlin，类名与成员都按反射查找。
+#   3. 数据层：JSON 按字段名取值。
 # ---------------------------------------------------------------------------
 
 -keepattributes Signature,InnerClasses,EnclosingMethod
@@ -18,11 +18,6 @@
     *;
 }
 -keepnames class com.lumen.network.core.GoEngine
-
-# JNI：WireGuard userspace 后端 + 配置解析
--keep class com.wireguard.** { *; }
--keepnames class com.wireguard.**
--dontwarn com.wireguard.**
 
 # Application 子类：Manifest 里 android:name=".LumenApp"
 -keep class com.lumen.network.LumenApp { *; }

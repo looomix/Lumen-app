@@ -17,6 +17,7 @@ import com.lumen.network.data.SpeedSample
 import com.lumen.network.data.TunnelTraffic
 import com.lumen.network.data.formatBytes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     val settings: StateFlow<com.lumen.network.data.LumenSettings> =
         store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, com.lumen.network.data.LumenSettings())
+
+    /** DataStore 的第一次值回来之前，默认值是「未同意」——不能拿它当用户选择去弹免责声明。 */
+    private val _settingsLoaded = MutableStateFlow(false)
+    val settingsLoaded: StateFlow<Boolean> = _settingsLoaded.asStateFlow()
+    init {
+        viewModelScope.launch { store.settings.collect { _settingsLoaded.value = true } }
+    }
+
     val channels: StateFlow<List<Channel>> = channelStore.channels
 
     val connState: StateFlow<ConnState> = LumenVpnService.state
@@ -92,8 +101,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _updateTag = MutableStateFlow<String?>(null)
     val updateTag: StateFlow<String?> = _updateTag.asStateFlow()
 
-    /** 同一时刻只允许一次测速：它在跑的时候再点「重新检测」不应该叠加 IO。 */
-    private var measuring = false
+    /** 同一时刻只保留一次测速任务：新的一轮（尤其是连上之后的）要能取消旧的直连测量。 */
+    private var qualityJob: Job? = null
+    private var publicIpJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -109,7 +119,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             connState.collect { current ->
                 if (current == ConnState.CONNECTED && previous != ConnState.CONNECTED) {
                     delay(2_000)
-                    refreshQuality()
+                    // 连接过程中可能已经换过状态（例如刚连上就被换入口），
+                    // 必须按当前状态重新判断，否则会把「连接前」的直连结果留在首页。
+                    if (connState.value == ConnState.CONNECTED) {
+                        refreshPublicIp()
+                        refreshQuality()
+                    }
                 }
                 previous = current
             }
@@ -123,6 +138,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             if (connState.value == ConnState.CONNECTED || connState.value == ConnState.CONNECTING ||
                 connState.value == ConnState.PREPARING
             ) {
+                watchJob?.cancel()
                 LumenVpnService.stop(app)
                 return
             }
@@ -139,8 +155,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { _permissionRequests.emit(prepare) }
             } else {
                 LumenVpnService.start(app.applicationContext)
-                viewModelScope.launch { watchConnection() }
-                viewModelScope.launch { refreshPublicIp() }
+                startWatchConnection()
+                refreshPublicIp()
             }
         } catch (e: Exception) {
             addLog("ERROR", "VPN", "切换连接失败：${e.message ?: e.javaClass.simpleName}")
@@ -149,6 +165,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** 自动换端点重试的次数上限：一次点击最多串三个候选，再多就该换网络了。 */
     private var autoRetries = 0
+
+    /** 连接守护只允许有一个：重复点击/授权回调会各自起一个协程，全部叠加重试。 */
+    private var watchJob: Job? = null
+
+    private fun startWatchConnection() {
+        watchJob?.cancel()
+        watchJob = viewModelScope.launch { watchConnection() }
+    }
 
     /**
      * 给连接流程兜底：连不上就自动换一个端点重来，全部不行再明确报错。
@@ -191,6 +215,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         val err = withContext(Dispatchers.IO) { LumenVpnService.rotate() }
         _toast.emit(if (err.isBlank()) "正在切换到下一个入口…" else err)
+        if (err.isBlank()) {
+            // 新入口的延迟与出口 IP 都可能变，等引擎重拨完成后重测一次。
+            delay(3_000)
+            refreshPublicIp()
+            refreshQuality()
+        }
     }
 
     /**
@@ -227,15 +257,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         update(Keys.probeBeforeConnect, on)
     }
 
-    /** 手动触发一次入口测速（设置页的「测速」按钮），结果写进当前网络的缓存。 */
-    fun probeNow() = viewModelScope.launch {
-        _toast.emit("请在已连接状态下使用「换入口」；测速在下次连接前自动完成")
-    }
-
     /** 重新注册 WARP 账号（换一个干净账号，出口 IP 也会变）。 */
     fun resetWarp() = viewModelScope.launch {
         val wasConnected = connState.value == ConnState.CONNECTED
         if (wasConnected) {
+            watchJob?.cancel()
             LumenVpnService.stop(app)
             delay(600)
         }
@@ -255,11 +281,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
      */
     fun applyProtocol(key: String) = viewModelScope.launch {
         val proto = com.lumen.network.data.Protocol.from(key)
-        if (settings.value?.protocol == proto.key) return@launch
+        if (settings.value.protocol == proto.key) return@launch
         val wasConnected = connState.value == ConnState.CONNECTED
         update(Keys.protocol, proto.key)
         _toast.emit(if (wasConnected) "已切换到 ${proto.label}，正在重连…" else "已切换到 ${proto.label}")
         if (!wasConnected) return@launch
+        watchJob?.cancel()
         LumenVpnService.stop(app)
         delay(800)
         try {
@@ -269,7 +296,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             } else {
                 LumenVpnService.clearError()
                 LumenVpnService.start(app.applicationContext)
-                watchConnection()
+                startWatchConnection()
                 refreshPublicIp()
             }
         } catch (e: Exception) {
@@ -281,8 +308,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (granted) {
             LumenVpnService.clearError()
             LumenVpnService.start(app.applicationContext)
-            viewModelScope.launch { watchConnection() }
-            viewModelScope.launch { refreshPublicIp() }
+            startWatchConnection()
+            refreshPublicIp()
         } else {
             LumenVpnService.reportError("已取消 VPN 授权，隧道未启用")
             viewModelScope.launch { _toast.emit("需要 VPN 授权才能启用隐私隧道") }
@@ -294,27 +321,36 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         store.set(key, value)
     }
 
-    fun refreshQuality() = viewModelScope.launch {
-        // 建连过程中量到的是半成品路径（实测延迟 4 秒、抖动 3.5 秒），
-        // 那组数字既没意义又会误导用户，不如等隧道稳定。
-        val state = connState.value
-        if (state == ConnState.PREPARING || state == ConnState.CONNECTING || state == ConnState.DISCONNECTING) return@launch
-        if (measuring) return@launch
-        measuring = true
-        try {
+    fun refreshQuality() {
+        qualityJob?.cancel()
+        qualityJob = viewModelScope.launch {
+            // 连接过程中（PREPARING/CONNECTING）测出来的是半条路径：
+            // 之前这里直接 return，导致连上后首页停在初始的 0ms/0%/0.0M。
+            // 现在最多等 20 秒，等状态稳定后再测；期间被取消就自然退出。
+            var waited = 0
+            while ((connState.value == ConnState.PREPARING || connState.value == ConnState.CONNECTING) && waited < 20_000) {
+                delay(500)
+                waited += 500
+            }
             val result = NetworkProbe.measure { sample ->
                 _samples.value = (_samples.value + sample).takeLast(30)
             }
             _quality.value = result
             refreshPublicIp()
-        } finally {
-            measuring = false
         }
     }
 
-    private suspend fun refreshPublicIp() {
-        _publicIp.value = withContext(Dispatchers.IO) {
-            runCatching { NetworkProbe.publicIp() }.getOrDefault("—")
+    /**
+     * 出口 IP 单独一个任务：连接前的那次直连查询可能跑 10 秒以上，
+     * 等它结束时隧道已经起来，会把「真实的物理网 IPv6」写回首页。
+     * 每次刷新都取消上一轮，确保只剩「当前网络路径」的结果。
+     */
+    private fun refreshPublicIp() {
+        publicIpJob?.cancel()
+        publicIpJob = viewModelScope.launch {
+            _publicIp.value = withContext(Dispatchers.IO) {
+                runCatching { NetworkProbe.publicIp() }.getOrDefault("—")
+            }
         }
     }
 

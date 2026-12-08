@@ -52,6 +52,9 @@ object Keys {
 
     /** 是否在连接前做入口测速（默认开）。 */
     val probeBeforeConnect = booleanPreferencesKey("probe_before_connect")
+
+    /** 首次启动的免责声明确认；只在用户点「我已阅读并同意」后置 true。 */
+    val disclaimerAccepted = booleanPreferencesKey("disclaimer_accepted")
 }
 
 /**
@@ -71,12 +74,15 @@ class SettingsStore(private val context: Context) {
             masqueLastGood = p[Keys.masqueLastGood] ?: "",
             masqueLastGoodByNet = parseHostMap(p[Keys.masqueLastGoodByNet] ?: ""),
             protocol = Protocol.from(p[Keys.protocol] ?: "").key,
-            splitMode = p[Keys.splitMode] ?: "off",
+            splitMode = (p[Keys.splitMode] ?: "off").let {
+                if (it == "include" || it == "exclude") it else "off"
+            },
             splitApps = parseList(p[Keys.splitApps] ?: ""),
             dnsServer = p[Keys.dnsServer] ?: "1.1.1.1,1.0.0.1",
             masqueMtu = p[Keys.masqueMtu] ?: 1280,
             masqueRankByNet = parseHostMap(p[Keys.masqueRankByNet] ?: ""),
-            probeBeforeConnect = p[Keys.probeBeforeConnect] ?: true
+            probeBeforeConnect = p[Keys.probeBeforeConnect] ?: true,
+            disclaimerAccepted = p[Keys.disclaimerAccepted] ?: false
         )
     }
 

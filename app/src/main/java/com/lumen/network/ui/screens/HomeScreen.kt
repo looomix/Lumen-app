@@ -60,7 +60,6 @@ fun HomeScreen(vm: MainViewModel) {
         ConnState.CONNECTED -> "已连接 · WARP 全流量，可访问境外站点"
         ConnState.CONNECTING, ConnState.PREPARING -> "正在建立安全连接…"
         ConnState.ERROR -> "连接失败，请重试"
-        ConnState.DISCONNECTING -> "正在断开…"
         ConnState.IDLE -> "点击中央按钮建立 WARP 连接"
     }
 
@@ -116,7 +115,7 @@ fun HomeScreen(vm: MainViewModel) {
                         if (quality.latencyMs in 0..120) c.success else c.text
                     )
                     StatChip("丢包", "${quality.lossPercent}%", if (quality.lossPercent == 0) c.success else c.warning)
-                    StatChip("速度", "${quality.throughputMbps.toInt()}M", c.tertiary)
+                    StatChip("速度", String.format(java.util.Locale.US, "%.1fM", quality.throughputMbps), c.tertiary)
                     StatChip("出口", if (ip.length > 10) ip.take(7) + "…" else ip, c.primary)
                 }
                 Spacer(Modifier.height(14.dp))
@@ -156,15 +155,20 @@ fun HomeScreen(vm: MainViewModel) {
             Column(Modifier.padding(18.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SectionTitle("连接详情")
+                    // 这里不要用 SectionTitle：它内部是 fillMaxWidth 的 Row，
+                    // 放进 SpaceBetween 的外层 Row 会把标题撑满整行、把「换入口」
+                    // 挤出卡片，并且把整行高度抬到一百多 dp。
+                    Text("连接详情", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
                     if (connected) {
                         Text(
                             "换入口 ↻",
                             color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.clickable { vm.rotateEndpoint() }
+                            modifier = Modifier
+                                .clickable { vm.rotateEndpoint() }
+                                .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
                         )
                     }
                 }
@@ -178,6 +182,27 @@ fun HomeScreen(vm: MainViewModel) {
                 DetailRow("MTU", "$mtu · 自动探测")
             }
         }
+
+        // 免责声明常驻首页底部：不折叠、不需要点开，任何一次连接前都能看到。
+        Spacer(Modifier.height(18.dp))
+        GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("免责声明", color = c.warning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Lumen 是一个开源的 Cloudflare WARP 客户端，只负责把本机流量转发到 Cloudflare 的出口，" +
+                        "不提供、不运营任何代理服务或网络接入服务。请仅在遵守所在地法律法规、运营商条款与 Cloudflare 服务条款的前提下使用；" +
+                        "因使用本软件产生的一切后果由使用者自行承担。",
+                    color = c.textSub, fontSize = 11.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "软件按“现状”提供，不附带任何明示或暗示的担保。完整条款见项目 README 的「免责声明」章节。",
+                    color = c.textSub, fontSize = 10.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 

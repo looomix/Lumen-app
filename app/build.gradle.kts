@@ -13,8 +13,8 @@ android {
         applicationId = "com.lumen.network"
         minSdk = 24
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.5.0"
+        versionCode = 23
+        versionName = "1.5.1"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -41,19 +41,21 @@ android {
     val storePath = System.getenv("LUMEN_STORE_FILE") ?: props.getProperty("storeFile")
     val ksFile = storePath?.let { rootProject.file(it) }
     val storePass = envPass ?: props.getProperty("storePassword")
-    val signingReady = ksFile != null && ksFile.exists() && !storePass.isNullOrBlank()
+    val keyAliasValue = System.getenv("LUMEN_KEY_ALIAS") ?: props.getProperty("keyAlias")
+    val signingReady = ksFile != null && ksFile.exists() &&
+        !storePass.isNullOrBlank() && !keyAliasValue.isNullOrBlank()
     if (signingReady) {
         signingConfigs.create("release") {
             storeFile = ksFile
             storePassword = storePass
-            keyAlias = System.getenv("LUMEN_KEY_ALIAS") ?: props.getProperty("keyAlias")
+            keyAlias = keyAliasValue
             keyPassword = envKeyPass ?: storePass
         }
     }
 
     buildTypes {
         release {
-            // R8：压缩 + 混淆 + 资源裁剪。JNI / WireGuard / 系统组件靠 proguard-rules.pro 保命。
+            // R8：压缩 + 混淆 + 资源裁剪。JNI 门面、Manifest 组件与 JSON 数据类靠 proguard-rules.pro 保命。
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -92,8 +94,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
 
-    // Cloudflare WARP 走标准 WireGuard 协议，直接复用官方 userspace 后端（wireguard-go）。
-    implementation("com.wireguard.android:tunnel:1.0.20260102")
+    // 注意：不要再加回 com.wireguard.android:tunnel。
+    // WireGuard 已经编进 liblumenengine.so，两者各带一套 Go 运行时，同进程会抢
+    // SIGSEGV 处理器并必定 signal 11；依赖里留着它只会白占 8 MB 并埋回这颗雷。
 
     val composeBom = platform("androidx.compose:compose-bom:2024.09.02")
     implementation(composeBom)
