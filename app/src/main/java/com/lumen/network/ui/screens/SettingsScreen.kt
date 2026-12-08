@@ -46,7 +46,7 @@ fun SettingsScreen(vm: MainViewModel) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(20.dp))
-            TopBar("设置", "外观、开机自连与 WARP 账号")
+            TopBar("设置", "外观、开机自连与 Cloudflare 账号")
             Spacer(Modifier.height(14.dp))
 
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -115,7 +115,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             Text("关于", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(10.dp))
                             SettingLine("版本", "Lumen ${com.lumen.network.BuildConfig.VERSION_NAME} (${com.lumen.network.BuildConfig.VERSION_CODE}) · WARP 单通道")
-                            SettingLine("数据面", "WARP over WireGuard")
+                            SettingLine("数据面", "MASQUE H3 / H2 → WireGuard 兜底")
                             SettingLine("权限", "仅 VPN 服务，无存储、无定位、无通讯录")
                             SettingLine("日志", "只在本机，脱敏后保存")
                         }

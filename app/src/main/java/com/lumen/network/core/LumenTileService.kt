@@ -24,9 +24,19 @@ class LumenTileService : TileService() {
             } else if (LumenVpnService.prepareIntent(this) == null) {
                 LumenVpnService.start(this)
             } else {
-                startActivityAndCollapse(Intent(this, com.lumen.network.MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
+                // 还没授权：跳应用去弹系统授权框。
+                val open = Intent(this, com.lumen.network.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startActivityAndCollapse(
+                        android.app.PendingIntent.getActivity(
+                            this, 1, open, android.app.PendingIntent.FLAG_IMMUTABLE
+                        )
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    startActivityAndCollapse(open)
+                }
             }
         } catch (_: Exception) {
         }

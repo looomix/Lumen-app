@@ -96,6 +96,12 @@ class LumenVpnService : GoBackend.VpnService() {
         super.onCreate()
         instance = this
         channelStore = ChannelStore.get(applicationContext).also { it.ensureBuiltins() }
+        // 通知渠道只建一次：原来每次刷新通知都重建一遍，属于白跑的系统调用。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+                NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
+            )
+        }
         // GoBackend 依赖本服务实例（其静态 future 在父类 onCreate 完成），并把 TUN 交给 wireguard-go。
         try {
             backend = GoBackend(applicationContext)
@@ -241,7 +247,17 @@ class LumenVpnService : GoBackend.VpnService() {
     private suspend fun connectFlow(store: SettingsStore, settings: LumenSettings) {
         settingsCache = settings
         try {
-            if (runMasque(store, settings)) return
+            // runMasque 内部有三次重试可能抛出 IO / JNI 异常；不接住的话协程会静默取消，
+            // 界面就一直停在「正在连接」，用户只能杀进程。
+            val masqueOk = try {
+                runMasque(store, settings)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logs.add("ERROR", "MASQUE", "MASQUE 流程异常：${e.message ?: e.javaClass.simpleName}")
+                false
+            }
+            if (masqueOk) return
             if (!serviceAlive) return
 
             val engine = backend
@@ -359,7 +375,10 @@ class LumenVpnService : GoBackend.VpnService() {
             logs.add("WARN", "MASQUE", "通道中断：$lost")
             failures++
             if (failures >= 3) {
+                // 引擎已经收摊，TUN 留在系统里会把所有流量黑洞化，必须一起拆掉。
+                closeMasque("多次中断")
                 reportError("MASQUE 通道多次中断：$lost")
+                stopSelf()
                 return true
             }
             _state.value = ConnState.CONNECTING
@@ -395,7 +414,13 @@ class LumenVpnService : GoBackend.VpnService() {
 
     /** 建 MASQUE 用的 TUN。只配 IPv4：IPv6 在部分蜂窝网络里不可用，配了反而让 App 先试 IPv6 再回退。 */
     private fun ensureTun(prof: MasqueProfile): ParcelFileDescriptor? {
-        tun?.let { return it }
+        // 系统可能已经撤掉 VPN（用户从设置里停止、或另一个 VPN 抢占），
+        // 复用失效的 pfd 会让每次重连都失败，这里先校验再复用。
+        tun?.let { old ->
+            if (old.fd >= 0) return old
+            runCatching { old.close() }
+            tun = null
+        }
         val pfd = try {
             val builder = Builder()
                 .setSession("Lumen")
@@ -473,7 +498,22 @@ class LumenVpnService : GoBackend.VpnService() {
             return
         }
         if (raw.isBlank()) return
-        raw.lineSequence().filter { it.isNotBlank() }.forEach { logs.add("INFO", "MASQUE", it) }
+        // 引擎一次可能吐上百行，逐条 add 会让列表反复整体拷贝，这里一次性入库。
+        val lines = raw.lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.isNotEmpty()) logs.addLines("INFO", "MASQUE", lines)
+    }
+
+    /**
+     * 停止 Go 引擎。engine.Stop() 要等在飞的 goroutine 收摊（最多约 2 秒），
+     * 而 teardown / onDestroy 可能跑在主线程上，直接调用会把 UI 卡死。
+     */
+    private fun stopEngine() {
+        val job = Runnable { runCatching { GoEngine.nativeStop() } }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            Thread(job, "lumen-engine-stop").start()
+        } else {
+            job.run()
+        }
     }
 
     private fun closeTransport() {
@@ -484,7 +524,7 @@ class LumenVpnService : GoBackend.VpnService() {
     /** 关闭 MASQUE 的全部资源。TUN 关掉后系统会收回 VPN，所以只在真正断开时调用。 */
     private fun closeMasque(reason: String) {
         val had = masqueUp || tun != null || transport != null
-        runCatching { GoEngine.nativeStop() }
+        stopEngine()
         closeTransport()
         runCatching { tun?.close() }
         tun = null
@@ -639,12 +679,6 @@ class LumenVpnService : GoBackend.VpnService() {
     }
 
     private fun notification(text: String): Notification {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW
-            )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }

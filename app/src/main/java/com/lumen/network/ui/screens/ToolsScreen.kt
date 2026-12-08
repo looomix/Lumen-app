@@ -148,7 +148,7 @@ private fun DiagnosticsTab(vm: MainViewModel) {
                         "隧道流量",
                         "↑${formatTraffic(tunnel.upBytes)} ↓${formatTraffic(tunnel.downBytes)}"
                     )
-                    InfoLine("数据面", "WARP over WireGuard（Cloudflare）")
+                    InfoLine("数据面", "MASQUE H3 / H2 → WireGuard 兜底（Cloudflare）")
                     InfoLine("检测方式", "本地加密探测，不上传数据")
                     InfoLine("隐私承诺", "无分析、无遥测、日志本地脱敏")
                 }

@@ -93,9 +93,7 @@ object WarpClient {
         return profile
     }
 
-    fun toConfig(profile: WarpProfile): Config =
-        BufferedReader(profile.toWgQuick().reader()).use { Config.parse(it) }
-
+    
     /** 用指定端点生成配置：同一份账号可以逐个端点试连，协议参数完全一致。 */
     fun toConfig(profile: WarpProfile, endpoint: WarpEndpoint): Config =
         BufferedReader(profile.toWgQuick(endpoint.toWgQuickString()).reader()).use { Config.parse(it) }

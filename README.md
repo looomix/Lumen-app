@@ -1,197 +1,173 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Lumen — 流光网络" width="100%">
-</p>
-
-<h1 align="center">Lumen · 流光网络</h1>
-
-<p align="center">
-  <b>一个从零设计的 Android 隐私网络客户端</b><br>
-  系统级 VPN · 加密 DNS · 场景配置 · 路由规则 · 网络质量诊断
+  <b>Lumen · 流光网络</b><br>
+  Android 上的一条 Cloudflare WARP 隧道，三种传输方式，点一下就连上。
 </p>
 
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android%208.0%2B-6C8CFF">
-  <img alt="Stack" src="https://img.shields.io/badge/stack-Kotlin%20%7C%20Compose-8B5CF6">
+  <img alt="Stack" src="https://img.shields.io/badge/stack-Kotlin%20%7C%20Compose%20%7C%20Go-8B5CF6">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.4.4-22D3EE">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-22D3EE">
 </p>
 
 ---
 
-## 设计思路
+## 这是什么
 
-Lumen 把「出口 / 传输 / 分流 / DNS / 规则 / 场景」抽象成六层模型，统一为一套可持久化的配置，并配套完整的界面与纯 Kotlin 实现的隐私网络核心。整个应用不依赖任何 native 黑盒，源码可审计、可直接编译。
+Lumen 是一个**只做一件事**的 Android 客户端：把手机的全部流量交给 Cloudflare WARP 出口，让国内蜂窝网络下打不开的 Google / YouTube 能正常打开。
 
----
+没有订阅、没有节点列表、没有分流规则、没有广告拦截。打开 App，点中间那个按钮，连上就完事。所有复杂的部分都藏在下面：
 
-## 功能
+- **MASQUE over HTTP/3（UDP 443）** — 网络放行 UDP 时的首选，延迟最低；
+- **MASQUE over HTTP/2（TCP 443）** — 蜂窝网络封 UDP 时的主力。TCP 443 在任何网络里都放得出去，这是它存在的唯一理由；
+- **WARP over WireGuard（UDP 2408 / 500 / 1701 / 4500）** — 前两条都失败时的兜底。
 
-### 网络核心
-- **系统级 VpnService + TCP 转发**：建立 TUN 接口，DNS 查询与全部 TCP 连接都进入隧道；纯 Kotlin 实现 TCP 状态机与校验和，不依赖 native 库，支持 MTU、分应用白名单 / 黑名单。
-- **真实流量统计**：上行/下行字节、数据包数、活跃连接数来自转发器计数器，首页与工具页实时显示。
-- **加密 DNS**：DNS over HTTPS（可自定义端点）、DNS over TLS、AdGuard 加密 DNS，带本地缓存与失败回退；隧道运行中切换模式立即生效。
-- **广告与追踪拦截**：内置常见广告域名列表，叠加用户自定义 `REJECT` 规则，本地直接返回 NXDOMAIN。
-- **本地 SOCKS5 代理 → 用户自己的上游**：支持 `socks5://user:pass@host:port`、独立账号密码、RFC 1929 认证；本地应用接入 `127.0.0.1:1080` 即被链式转发到你的上游。长连接不会被超时掐断。
-- **本地 HTTP 代理**：在 `127.0.0.1:8080` 提供 CONNECT 隧道与普通 HTTP 转发，与 SOCKS5 共用路由规则和上游链路。
-- **DNS 也走上游**：开启后 DoH / DoT 的 TLS 连接在 SOCKS5 链路上建立，避免填了上游却仍然本机解析。
-- **真实流量统计**：首页与诊断页显示 DNS 包数、代理连接数、上下行字节数，全部来自实际转发的数据。
+三条通道共用同一个 Cloudflare 出口，界面上只有一个开关。**用户不需要知道自己在用哪一条。**
 
-### 出口与规则
-- **节点**：可以添加自己的 SOCKS5 出口，测速后一键设为上游；公共节点列表仅用于延迟探测，不会假装能当出口。
-- **路由规则**：`DIRECT / REJECT / PROXY` 对 DNS 与本地代理同时生效，支持域名通配与 CIDR。
-- **场景**：应用后 DNS 模式、广告拦截与规则立即生效，本地代理按新配置重启，隧道不必断开。
+## 为什么是三种通道，而不是一种
 
-### 体验
-- **动态连接球**：多层脉冲圆环 + 渐变核心，连接状态一眼可见。
-- **网络自检**：工具 → 诊断一键逐项检测基础网络、系统 DNS、加密 DNS、广告拦截、节点连通性、上游 SOCKS5、本地 SOCKS5、本地 HTTP 代理与 VPN 隧道，每项给出"能/不能"的明确结论。
-- **场景 Profiles**：极速、均衡、隐私、自定义四套预设，支持新建、复制、删除与一键应用。
-- **节点目录**：拉取 VPN Gate 公共节点列表，按国家筛选、搜索，点击即做 TCP 握手测速；网络不可用时自动回落内置节点。
-- **网络质量**：延迟、抖动、丢包、吞吐与 60 秒趋势曲线；多目标探测，单一站点不可达也不会误报 100% 丢包。
-- **快捷磁贴 / 开机恢复 / 分应用控制 / 明暗主题**。
-
-### 隐私
-- 无统计、无遥测、无自动上传。
-- 日志本地脱敏（自动遮蔽 token / secret / password 字段），最多保留 300 条。
-- 所有配置保存在应用私有目录，不使用外部存储。
-
-<p align="center">
-  <img src="assets/preview-home.png" alt="Lumen 首页预览" width="360">
-</p>
-
----
-
-## 目录结构
+2026 年的国内运营商蜂窝网络（实测中国电信 5G）会出现这种情况：
 
 ```
-lumen-android/
-├── app/src/main/java/com/lumen/network/
-│   ├── MainActivity.kt              # 单 Activity + Compose 导航
-│   ├── LumenApp.kt
-│   ├── core/
-│   │   ├── LumenVpnService.kt       # VpnService / TUN / 前台服务 / 通知
-│   │   ├── DnsProxy.kt              # IPv4+UDP DNS 截获、DoH/DoT、广告拦截
-│   │   ├── Socks5Proxy.kt           # 本地 SOCKS5 与上游链式转发
-│   │   ├── NetworkProbe.kt          # 延迟 / 丢包 / 吞吐 / 出口 IP
-│   │   ├── LumenTileService.kt      # 快捷设置磁贴
-│   │   └── BootReceiver.kt          # 开机自动恢复
-│   ├── data/
-│   │   ├── Models.kt                # 六层配置模型
-│   │   ├── SettingsStore.kt         # DataStore 持久化
-│   │   ├── ProfileRepository.kt     # 场景 JSON 存储
-│   │   ├── NodeRepository.kt        # VPN Gate 目录 / 缓存 / 测速
-│   │   └── LogRepository.kt         # 脱敏日志
-│   └── ui/
-│       ├── MainViewModel.kt
-│       ├── theme/Theme.kt           # 深空极光配色
-│       ├── components/Components.kt # 玻璃卡片 / 连接球 / 曲线
-│       └── screens/                 # 首页 / 节点 / 场景 / 工具 / 设置 / 分应用
-├── tools/generate_assets.py         # LOGO、横幅与预览图生成器
-└── assets/                          # 品牌视觉资源
+api.cloudflareclient.com  注册成功   ← TCP 443 正常
+engage.cloudflareclient.com:2408     无首包   ← UDP 被封
+162.159.192.1:2408                   无首包
+162.159.192.9:500                    无首包
 ```
 
----
+也就是说账号能注册、UDP 全废。WireGuard 只会不停地发 handshake initiation、永远收不到回包，界面表现就是"一直转圈"。
 
-## 联网能力自检
+所以 Lumen 把 MASQUE 的 CONNECT-IP 实现放进了内置的 Go 引擎里，跑在 TCP 443 上（H2）——这条路和网页浏览走同一个端口，运营商的 QoS 不会拦它。UDP 443（H3）可用时自动优先，不可用时引擎内部降级，用户感知不到。
 
-工具 → 诊断 → **开始自检**，会把每个功能真实跑一遍，并给出结果：
+## 界面
 
-| 自检项 | 检测内容 | 怎么算通过 |
-|---|---|---|
-| 基础网络 | 访问公网并读取出口 IP | 返回有效 IP |
-| 系统 DNS | 向物理网络 DNS 直接发 UDP 查询 | 返回地址 |
-| 加密 DNS | 向配置的 DoH 端点发送真实 DNS 查询 | 返回 NOERROR 且有应答；主地址不可达时改用备用 DoH 并标注 |
-| 广告拦截 | 检查内置列表与自定义 REJECT 规则 | 已开启并生效 |
-| 节点连通性 | 对首个节点做 TCP 握手 | 3 秒内建立连接 |
-| 上游 SOCKS5 | 经你的上游访问 ipify | HTTP 200 |
-| 本地 SOCKS5 | 经 `127.0.0.1:1080` 完成 CONNECT 并发起真实 HTTP 请求 | 返回 `HTTP/1.1 200` |
-| 本地 HTTP 代理 | 经 `127.0.0.1:8080` 发起 CONNECT | 返回 `200 Connection Established` |
-| VPN 隧道 | 读取隧道状态、DNS 包数与代理流量 | 已连接且计数随请求增长 |
+三个页面，没有第四层设置：
 
-只有自检通过的项目，才代表该功能在当前网络下真的能联网。
+| 页面 | 作用 |
+| --- | --- |
+| **首页** | 连接开关、延迟/丢包/速度/出口 IP、当前通道、连接详情 |
+| **工具** | 网络自检（基础网络 / DNS / 境外站点 / 隧道）、网络质量曲线、实时日志 |
+| **设置** | 主题（跟随系统 / 深 / 浅）、开机自连、更换 Cloudflare 账号 |
 
----
+「网络自检」里那项 **境外站点** 是唯一值得看的指标：它会经隧道请求 `google.com/generate_204`，返回 204 才说明这一条通道真的能用。全部通过才算跑通。
 
-## 下载
+## 工作方式
 
-v1.0.7 提供四个包（debug 签名，Android 8.0+）：
+```
+点击开关
+  └─ VpnService.prepare  →  建立 TUN（172.16.0.2/32，MTU 1280，DNS 1.1.1.1）
+       └─ 注册一台 MASQUE 设备（api.cloudflareclient.com，两次 HTTPS，失败重试 1 次）
+            └─ Go 引擎启动：H3 池 → H2 池，逐入口拨号，谁先出首包就用谁
+                 └─ 引擎把 TUN 的 fd 和已 protect 的 UDP/TCP socket fd 一起接过去
+                      └─ CONNECT-IP 隧道里跑全部 IPv4 流量
+                           └─ 每 60 秒一次 204 探活，连续 3 次失败重建通道
+                                └─ 若 MASQUE 全灭，回退 WARP over WireGuard
+```
 
-| 架构 | 文件 | SHA-256 |
-|---|---|---|
-| arm64-v8a（主流 64 位） | [lumen-v1.0.7-arm64-v8a-debug.apk](release/lumen-v1.0.7-arm64-v8a-debug.apk) | `4a70cc56a4096d327e43a06725dcfbabb24de0c2ab01ff87a98e9240be0f6c3f` |
-| armeabi-v7a（旧 32 位） | [lumen-v1.0.7-armeabi-v7a-debug.apk](release/lumen-v1.0.7-armeabi-v7a-debug.apk) | `54eac00b25e1c3cd4b65b7f3c8ee1f7dca3dc7fe072e703bbdfcc671a8ec0d63` |
-| x86_64（模拟器 / x86） | [lumen-v1.0.7-x86_64-debug.apk](release/lumen-v1.0.7-x86_64-debug.apk) | `ba5a3de33cc5cfd719df41295a41f8d58d2680b982b65f3e78ff050a8386fcb0` |
-| universal（通用） | [lumen-v1.0.7-universal-debug.apk](release/lumen-v1.0.7-universal-debug.apk) | `a4b20e0055d57e4cc1264a6755bbbbed882efa77d2c88247534de3d1535626bf` |
+关键实现细节，都是踩过坑之后才这么写的：
 
-v1.0.7 真机（Redmi / Android 17）实测结果：
+- **fd 所有权**：Go 侧拿到 Java 的 fd 后先 `unix.Dup`，只关副本。直接 `close` 会让 `ParcelFileDescriptor` 的 fd 被 bionic 的 fdsan 判定为双重关闭，进程被直接 abort。
+- **拨号上下文**：H2 的 CONNECT-IP 请求必须活到隧道结束，所以拨号用的是 `WithCancel` + 超时定时器，而不是 `WithTimeout`（后者在返回时立刻取消，对端会 RESET 刚建好的流）。
+- **失败要立刻认输**：`closed pipe` / `context canceled` 之后引擎必须退出并置 `idle`，否则两个 goroutine 会空转刷日志，界面上永远停在"正在连接"。
+- **H2 不复用 socket**：TLS 连接一旦残废就只能重建，重试时复用同一个 socket 会得到 `first record does not look like a TLS handshake`。
+- **16 KB 页对齐**：三个 ABI 的 `.so` 都带 `-Wl,-z,max-page-size=16384`，否则 Android 16/17 会拒绝加载。
 
-- **内置 Cloudflare WARP，装上就能出去**：应用内注册免费 WARP 账号（匿名），用官方 wireguard-go 建立全流量隧道。**不需要自己的服务器，不需要填任何地址。**
-- **谷歌 / YouTube 实测通过**：`google.com/generate_204` → `204`（0.8–1.4 s）；`youtube.com` → `200`（3.8–5.4 s）；浏览器真实渲染出 YouTube 页面。
-- **出口确实变了**：自检「基础网络」读到出口 IP `104.28.192.14`（Cloudflare 段），隧道字节 ↑191 KB ↓1.1 MB。
-- **断开即恢复**：关闭后 `tun0` 消失、`VPN CONNECTED` 归零，Google 重新超时、百度正常，说明确实是 WARP 在承载流量。
-- **两种出口方式**：设置 →「出口方式」可在 **WARP 全流量** 与 **本地隧道**（加密 DNS + 自己的上游 SOCKS5）之间切换。
+## 安装
 
-旧版本仍在 `release/` 目录。
+从 [Releases](https://github.com/looomix/lumen-app/releases) 下载对应架构的 APK：
 
-旧版本仍在 `release/` 目录。
+| 文件 | 适用设备 |
+| --- | --- |
+| `lumen-<版本>-arm64-v8a.apk` | 绝大多数现代手机（推荐） |
+| `lumen-<版本>-armeabi-v7a.apk` | 32 位老设备 |
+| `lumen-<版本>-x86_64.apk` | 模拟器 / x86 平板 |
+| `lumen-<版本>-universal.apk` | 不确定架构时用这个（体积大一倍） |
 
-安装前请核对校验值。应用不会请求无障碍权限，也不需要 root。
+安装后首次连接会弹一次系统的 VPN 授权框，允许即可。MIUI / HyperOS 还需要在「设置 → 应用 → Lumen → 省电策略」里选「无限制」，否则后台会被杀掉。
 
----
+## 从源码编译
 
-## 构建
-
-需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0、Gradle 8.9。
+需要 JDK 17、Android SDK 35、NDK 27、Go 1.22+。
 
 ```bash
-git clone <your-repo-url>
-cd lumen-android
-./gradlew :app:assembleDebug
-# 产物位于 app/build/outputs/apk/debug/：
-#   app-arm64-v8a-debug.apk    64 位 ARM（主流机型）
-#   app-armeabi-v7a-debug.apk  32 位 ARM（旧机型）
-#   app-x86_64-debug.apk       模拟器 / x86 设备
-#   app-universal-debug.apk    全架构通用包
+# 1) Go 引擎（三个 ABI）
+cd engine
+GOOS=android CGO_ENABLED=1 GOARCH=arm64 \
+CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang \
+CGO_LDFLAGS='-Wl,-z,max-page-size=16384' \
+go build -buildmode=c-shared -trimpath -ldflags '-s -w' -o out/arm64-v8a/liblumenengine.so .
+
+# 2) App
+cd ..
+./gradlew :app:assembleRelease
 ```
 
-也可以直接用 Android Studio 打开项目运行。国内网络已在 `settings.gradle.kts` 中配置阿里云镜像。
+引擎源码单独放在 [looomix/lumen-engine](https://github.com/looomix/lumen-engine)，App 只依赖它的 `.so` 与 7 个 JNI 符号（`nativeRegister` / `nativeStart` / `nativeStop` / `nativeStats` / `nativeLogs` / `nativeState` / `nativeVersion`）。
 
-重新生成品牌资源：
+### 签名
 
-```bash
-pip install Pillow
-python tools/generate_assets.py
+Release 构建使用仓库外的 `keystore.properties`（已在 `.gitignore` 中）：
+
+```properties
+storeFile=../signing/lumen-release.jks
+storePassword=…
+keyAlias=lumen
+keyPassword=…
 ```
 
----
+没有这个文件时 `assembleRelease` 仍会成功，只是产出未签名包——方便别人 clone 下来验证代码，而不是卡在构建失败上。
 
-## 当前版本的能力边界（诚实说明）
+签名证书 SHA-256：`E9:CF:AB:65:43:9E:8F:4D:DC:53:35:A2:0A:EC:16:41:9A:C5:93:27:CA:5D:24:96:60:A1:89:DC:2F:02:F8:36`。**同一份 keystore 才能覆盖安装**，丢失后只能卸载重装。
 
-v1.0.7 起提供两条真实出口：
+## 代码结构
 
-1. **Cloudflare WARP（默认，免配置）**：应用内匿名注册 → 生成 WireGuard 配置 → 由官方 `wireguard-go` 建立全流量隧道。所有应用的流量都经 WARP 出去，因此可以直接访问 Google / YouTube。免费 WARP 的出口 IP 属于 Cloudflare 段，速度取决于 Cloudflare 到你所在网络的链路质量。
-2. **本地隧道 + 自建上游**：关闭全流量时可只用加密 DNS（DoH / DoT / AdGuard）；也可以填入自己的 SOCKS5，让 TCP 流量走自己的出口。
+```
+app/src/main/java/com/lumen/network/
+├── MainActivity.kt             三个 tab 的容器，VPN 授权回调
+├── core/
+│   ├── GoEngine.kt             JNI 门面 + 加载状态
+│   ├── MasqueChannel.kt        MASQUE 档案解析、受保护的 UDP/TCP socket
+│   ├── LumenVpnService.kt      连接调度：MASQUE 优先 → WireGuard 兜底
+│   ├── WarpClient.kt           WARP 设备注册与 wg-quick 配置
+│   ├── WarpConnector.kt        端点逐个试连 + 首包判定
+│   ├── WarpEndpoints.kt        候选端点池
+│   ├── NetworkProbe.kt         延迟 / 丢包 / 测速 / 出口 IP / TLS 探活
+│   ├── LumenTileService.kt      快捷开关磁贴
+│   └── BootReceiver.kt         开机自连
+├── data/                       设置、通道健康、日志（DataStore）
+└── ui/                         Compose 界面：首页 / 工具 / 设置 + 主题
+```
 
-技术细节：TCP 转发是纯 Kotlin 实现的 IPv4 TCP 状态机（校验和、序号、窗口、MSS），本地模式接管 TUN 后经 socket 送出；WARP 模式直接由 wireguard-go 处理，无需自建 IP 栈。
+R8 对三类东西开了 keep：`GoEngine`（JNI 符号名与类名绑定）、`com.wireguard.**`（GoBackend 走反射）、系统按类名实例化的组件（Service / TileService / Receiver / Activity）。删掉任何一条，release 包都会"装得上、一连就崩"。
 
-已知限制，不粉饰：
+## 隐私边界
 
-- **UDP 在本地隧道模式下不转发**（除 DNS 外回 ICMP 端口不可达），会迫使 QUIC 回落 TCP。WARP 模式下 UDP 由 wireguard-go 原生承载，不受此限。
-- **隧道内 ICMP ping 不通**（本地模式）。WARP 模式下 ping 会经隧道发出。
-- **WARP 是否可用取决于你所在网络**：本机实测 `engage.cloudflareclient.com` 解析为 `162.159.192.1` 且可 ping 通、注册接口可达，因此可用。若某些网络封禁 WARP 端点，请在设置里切回本地隧道并使用自己的上游。
-- **免费 WARP 不保证速度与稳定性**，Cloudflare 会限速或轮换出口；需要更快可填入自己的上游。
-- `WARP / MASQUE / WireGuard / OpenVPN` 四个"出口标签"里，真正驱动数据面的只有 **WARP** 与 **SOCKS5 上游**；MASQUE、OpenVPN 仍只是标签。
+- 不收集任何分析数据，不接第三方 SDK，不上报崩溃。
+- 日志只存在内存里（最多 300 条），断开或杀进程即消失；写日志前会把 `token=` / `password=` 之类的值替换成 `••••`。
+- 隧道内 DNS 由 Cloudflare 托管（`1.1.1.1` / `1.0.0.1`），本地不做任何域名解析记录。
+- `allowBackup=false`、`usesCleartextTraffic=false`。
 
-Android 系统级「断网保护」请同时在系统设置中开启 **Always-on VPN** 与 **Block connections without VPN**，应用本身无法在系统进程退出后继续拦截流量。
+## 已知限制
 
----
+- **出口地区不可选。** Cloudflare 会就近分配机房，中文环境下 `google.com` 可能跳到 `google.cn`（用 `google.com/ncr` 可固定国际版）。这是 Google 的地区策略，不是隧道问题。
+- **MASQUE 入口端口固定 443。** 这是 Cloudflare 服务端的约定，客户端只能随机化本地源端口，无法改目的地。
+- **部分企业 Wi-Fi / 校园网**同时封 UDP 443 和 TCP 443 到境外，这种情况下三条通道都无能为力。
+- **WireGuard 通道在国内蜂窝网络基本不可用**，保留它是为了 Wi-Fi 和境外网络环境。
+- 不支持分应用代理、分流规则、自定义 DNS —— 这些在 WARP 全流量模型里没有落点，与其放一个不生效的开关，不如不放。
 
-## 合规与使用
+## 更新日志
 
-本项目仅用于个人网络隐私实验与学习，请在使用前确认所在地区的法律法规及网络服务条款。项目不提供任何账号、订阅或出口服务，也不宣称能够绕过任何网络管理措施。
+### 1.4.4
+- 接入 Go MASQUE 引擎，H3 / H2 双协议 + WireGuard 兜底，修复电信蜂窝网络下完全无法连接的问题。
+- 新增 release 签名与 R8 混淆/资源裁剪，安装包体积从 27 MB 降到约 13 MB。
+- 清理死代码（未使用的 `toConfig` 重载、`Channel.usable`、`QualitySnapshot.timestamp`），界面文案与三通道实现对齐。
+- 通知渠道改为只创建一次；引擎日志改为批量入库，避免逐条复制列表。
+- 修复：引擎多次中断后 TUN 未释放导致流量黑洞；`resetWarp` 未清 MASQUE 档案导致出口 IP 不变；复用失效 TUN 导致重连死循环；`connectFlow` 异常未捕获导致界面卡在"正在连接"；`nativeStop` 在主线程等待导致界面卡顿。
+- 网络探测在连续两次全失败后直接判定断网，不再白跑满 4 轮 × 3 个目标。
 
-Cloudflare、WARP 是 Cloudflare, Inc. 的商标；本项目与其无关联。
+### 1.4.3
+- 首次把 MASQUE 接进 App（调试版），验证 H3/H2 在电信蜂窝网络可用。
 
----
+## 许可
 
-## License
-
-MIT © Lumen contributors
+MIT。仅供个人学习与自用，请遵守所在地法律法规与网络服务条款。

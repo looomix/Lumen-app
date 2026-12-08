@@ -23,7 +23,7 @@ data class QualitySnapshot(
     val lossPercent: Int,
     val throughputMbps: Double,
     val jitterMs: Int,
-    val timestamp: Long = System.currentTimeMillis()
+
 )
 
 data class AppLog(

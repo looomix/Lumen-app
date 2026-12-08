@@ -9,6 +9,29 @@ class LogRepository {
     val logs: StateFlow<List<AppLog>> = _logs.asStateFlow()
 
     fun add(level: String, tag: String, message: String) {
+        addAll(listOf(entry(level, tag, message)))
+    }
+
+    /**
+     * 批量追加。引擎一次可能吐出上百行，逐条 add 每次都复制整个列表（O(n²)），
+     * 合并成一次拷贝。
+     */
+    fun addAll(items: List<AppLog>) {
+        if (items.isEmpty()) return
+        val merged = ArrayList<AppLog>(minOf(items.size + _logs.value.size, CAP))
+        merged.addAll(items.asReversed())   // 最新的在最前
+        merged.addAll(_logs.value)
+        _logs.value = if (merged.size > CAP) merged.subList(0, CAP) else merged
+    }
+
+    /** 同一条来源一次吐出很多行时用这个，避免调用方自己拼 [AppLog]。 */
+    fun addLines(level: String, tag: String, lines: List<String>) {
+        addAll(lines.map { entry(level, tag, it) })
+    }
+
+    fun clear() { _logs.value = emptyList() }
+
+    private fun entry(level: String, tag: String, message: String): AppLog {
         val safe = redact(message)
         // 同时打到 logcat：连不上时用户能直接把日志导出来，排查不用再猜。
         android.util.Log.println(
@@ -19,24 +42,27 @@ class LogRepository {
             },
             "Lumen/$tag", safe
         )
-        val entry = AppLog(System.nanoTime(), System.currentTimeMillis(), level, tag, safe)
-        _logs.value = (listOf(entry) + _logs.value).take(300)
+        return AppLog(System.nanoTime(), System.currentTimeMillis(), level, tag, safe)
     }
-
-    fun clear() { _logs.value = emptyList() }
 
     /** 日志中不允许出现凭据、token 等敏感字段。 */
     private fun redact(text: String): String {
         var out = text
-        listOf("token=", "secret=", "password=", "authorization:").forEach { marker ->
+        MARKERS.forEach { marker ->
             val i = out.lowercase().indexOf(marker)
-            if (i >= 0) {
-                val head = out.take(i + marker.length)
-                val tail = out.drop(i + marker.length)
-                // 只替换凭据本体，后面的说明文字要保留，否则日志会被截断成无用的一行。
-                out = head + "••••" + tail.dropWhile { it != ' ' && it != '\n' }
-            }
+            if (i < 0) return@forEach
+            val valueStart = i + marker.length
+            // 只抹掉凭据本体：遇到空白就停；整行都是凭据时抹到行尾。
+            // （原来的 dropWhile 在凭据位于行尾时会吞掉整段尾部文字。）
+            val valueEnd = out.indexOfAny(charArrayOf(' ', '\n', '\t'), valueStart)
+                .let { if (it < 0) out.length else it }
+            out = out.take(valueStart) + "••••" + out.drop(valueEnd)
         }
         return out
+    }
+
+    companion object {
+        private const val CAP = 300
+        private val MARKERS = listOf("token=", "secret=", "password=", "authorization:")
     }
 }

@@ -28,7 +28,6 @@ data class Channel(
     val failStreak: Int = 0
 ) {
 
-    val usable: Boolean get() = enabled && kind == ChannelKind.WARP_WG
 
     val statusLabel: String
         get() = when {

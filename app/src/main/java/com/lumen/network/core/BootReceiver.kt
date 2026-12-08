@@ -11,9 +11,9 @@ import kotlinx.coroutines.launch
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
-            intent.action != "android.intent.action.LOCKED_BOOT_COMPLETED"
-        ) return
+        // Manifest 只注册了 BOOT_COMPLETED：LOCKED_BOOT_COMPLETED 在用户解锁前触发，
+        // 那时 DataStore 还读不到，判断它只会让开机自连看起来"偶发失效"。
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
 
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {

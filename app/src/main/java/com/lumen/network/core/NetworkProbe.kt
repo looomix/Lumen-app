@@ -22,22 +22,20 @@ object NetworkProbe {
     )
     private const val SPEED_URL = "https://speed.cloudflare.com/__down?bytes=262144"
 
+    /** 延迟探测轮数：4 轮足够画出 Sparkline，再多只是多等。 */
+    private const val ROUNDS = 4
+    private const val DOWN_MS = 9999
+
     suspend fun measure(onSample: (SpeedSample) -> Unit = {}): QualitySnapshot = withContext(Dispatchers.IO) {
-        val latencies = ArrayList<Int>(4)
-        var networkDown = false
-        repeat(4) {
+        val latencies = ArrayList<Int>(ROUNDS)
+        var fails = 0
+        repeat(ROUNDS) {
             val t = System.currentTimeMillis()
-            var ok = false
-            if (!networkDown) {
-                for (url in LATENCY_TARGETS) {
-                    if (httpPing(url, 3_000)) {
-                        ok = true
-                        break
-                    }
-                }
-                if (!ok) networkDown = true
-            }
-            val ms = if (ok) (System.currentTimeMillis() - t).toInt() else 9999
+            // 连续两次全部目标都不可达就认网络已断：后面的轮次直接记丢包，
+            // 否则要白跑 4 轮 × 3 个境外站点 × 3 秒超时（最坏 36 秒）。
+            val ok = if (fails >= 2) false else LATENCY_TARGETS.any { httpPing(it, 3_000) }
+            fails = if (ok) 0 else fails + 1
+            val ms = if (ok) (System.currentTimeMillis() - t).toInt() else DOWN_MS
             latencies.add(ms)
             onSample(SpeedSample(System.currentTimeMillis(), ms.toDouble()))
         }
@@ -49,8 +47,9 @@ object NetworkProbe {
             sqrt(valid.sumOf { (it - mean) * (it - mean) } / valid.size).toInt()
         }
 
+        // 全部探测都失败时不必再下载 256KB：那条路一定是空的，只会再阻塞 8 秒。
         var throughput = 0.0
-        try {
+        if (valid.isNotEmpty()) try {
             val t = System.currentTimeMillis()
             val conn = URL(SPEED_URL).openConnection() as HttpsURLConnection
             conn.connectTimeout = 5_000

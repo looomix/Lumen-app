@@ -36,7 +36,7 @@ data class CheckItem(
 )
 
 /**
- * 单一数据面（WARP）下的界面状态。
+ * 三通道（MASQUE H3 / H2 / WireGuard）共用一套界面状态。
  *
  * 这里只保留「连接 / 状态 / 流量 / 自检 / 日志」这几件事：
  * 路由规则、加密 DNS、广告拦截、本地代理、上游 SOCKS5 在 WARP 全流量模式下都没有落点，
@@ -174,7 +174,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             LumenVpnService.stop(app)
             delay(600)
         }
+        // MASQUE 与 WG 是两台独立设备。只清 WG 档案的话，下次还是从旧 MASQUE 账号出去，
+        // 用户点「换账号」会发现出口 IP 没变。
         store.set(Keys.warpProfile, "")
+        store.set(Keys.masqueProfile, "")
+        store.set(Keys.masqueLastGood, "")
         // 换账号就重新扫端点：旧端点在同一网络下仍可用，但换号后重扫一次更稳。
         store.set(Keys.warpEndpoint, "")
         _toast.emit("已清除 WARP 账号，下次连接会重新注册并重新探测端点")

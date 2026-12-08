@@ -136,7 +136,7 @@ fun HomeScreen(vm: MainViewModel) {
                         color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        activeChannel?.let { "${it.kind.label} · ${it.statusLabel}" } ?: "WireGuard · Cloudflare",
+                        activeChannel?.let { "${it.kind.label} · ${it.statusLabel}" } ?: "智能通道 · Cloudflare",
                         color = c.textSub, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp)
                     )
                 }
@@ -152,8 +152,8 @@ fun HomeScreen(vm: MainViewModel) {
             Column(Modifier.padding(18.dp)) {
                 SectionTitle("连接详情")
                 Spacer(Modifier.height(8.dp))
-                DetailRow("WARP 端点", s.warpEndpoint.ifBlank { "自动选择（最优延迟）" })
-                DetailRow("数据面", "WireGuard · Cloudflare")
+                DetailRow("通道入口", s.masqueLastGood.ifBlank { s.warpEndpoint }.ifBlank { "自动选择（最优延迟）" })
+                DetailRow("数据面", "WARP · MASQUE H3/H2 → WireGuard 兜底")
                 DetailRow("DNS", "由 WARP 托管")
                 DetailRow("MTU", "1280 · 固定")
             }
