@@ -57,7 +57,7 @@ fun HomeScreen(vm: MainViewModel) {
     val activeChannel = channels.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }
 
     val statusText = when (state) {
-        ConnState.CONNECTED -> "已连接 · WARP 全流量，可访问境外站点"
+        ConnState.CONNECTED -> "已连接 · WARP 全流量，加密隧道已生效"
         ConnState.CONNECTING, ConnState.PREPARING -> "正在建立安全连接…"
         ConnState.ERROR -> "连接失败，请重试"
         ConnState.IDLE -> "点击中央按钮建立 WARP 连接"
