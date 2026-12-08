@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lumen</string>
+    <string name="quick_tile_label">Lumen Privacy Network</string>
+    <string name="notification_channel">Connection status</string>
+    <string name="vpn_notification_title">Lumen is protecting your connection</string>
+    <string name="vpn_notification_text">Encrypted DNS and network rules are active</string>
+    <string name="vpn_starting">Establishing connection…</string>
+</resources>

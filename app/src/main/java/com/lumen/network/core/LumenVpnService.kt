@@ -1,0 +1,679 @@
+package com.lumen.network.core
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.lumen.network.MainActivity
+import com.lumen.network.R
+import com.lumen.network.data.ChannelKind
+import com.lumen.network.data.ChannelStore
+import com.lumen.network.data.ConnState
+import com.lumen.network.data.Keys
+import com.lumen.network.data.LogRepository
+import com.lumen.network.data.LumenSettings
+import com.lumen.network.data.SettingsStore
+import com.lumen.network.data.TunnelTraffic
+import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.backend.Tunnel
+import java.net.InetAddress
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+
+/**
+ * 全流量隧道服务。
+ *
+ * 连接顺序（自上而下，前一条通了就不再往下走）：
+ *   1. MASQUE-H2 —— TCP/443 上的 CONNECT-IP。蜂窝网络普遍封 UDP，但 TCP/443 一定放行，
+ *      这是「打不开谷歌」现场唯一可行的一条路，实现放在 Go 引擎里。
+ *   2. MASQUE-H3 —— UDP/443。网络允许 UDP 时延迟更低，由引擎在同一条隧道内自动降级/升级。
+ *   3. WARP over WireGuard —— UDP/2408 等端口。国内多数蜂窝网络已封，作为最后的兜底。
+ *
+ * 三条通道共用「Cloudflare WARP 出口」，界面上是同一个开关，用户不需要选协议。
+ */
+class LumenVpnService : GoBackend.VpnService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var serviceAlive = true
+
+    /** WARP over WireGuard 的官方 userspace 后端（只在 MASQUE 全部失败时才用）。 */
+    @Volatile private var backend: GoBackend? = null
+    @Volatile private var backendError: String? = null
+    /** 正在承载流量的是 WireGuard 隧道。 */
+    @Volatile private var warpUp = false
+    /** 正在承载流量的是 MASQUE 隧道（H3 或 H2）。 */
+    @Volatile private var masqueUp = false
+    /** 连接流程正在跑，用于阻止重复点击。 */
+    @Volatile private var connecting = false
+    @Volatile private var currentChannelId: String? = null
+    @Volatile private var settingsCache: LumenSettings? = null
+
+    private var channelStore: ChannelStore? = null
+
+    /** MASQUE 的 TUN。整条 MASQUE 生命周期只有这一块，隧道重连不碰它。 */
+    private var tun: ParcelFileDescriptor? = null
+    /** 当前一代受保护的传输 socket。 */
+    private var transport: MasqueTransport? = null
+
+    private val warpTunnel = object : Tunnel {
+        override fun getName(): String = "lumen-warp"
+
+        override fun onStateChange(newState: Tunnel.State) {
+            when (newState) {
+                // 探测阶段每次试连都会 UP，此时还不能算「已连接」，
+                // 只有 WarpConnector 验证到首包后才会把状态置为 CONNECTED。
+                Tunnel.State.UP -> if (warpUp) _state.value = ConnState.CONNECTED
+                Tunnel.State.DOWN -> {
+                    if (warpUp) {
+                        warpUp = false
+                        if (_state.value == ConnState.CONNECTED) _state.value = ConnState.IDLE
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        channelStore = ChannelStore.get(applicationContext).also { it.ensureBuiltins() }
+        // GoBackend 依赖本服务实例（其静态 future 在父类 onCreate 完成），并把 TUN 交给 wireguard-go。
+        try {
+            backend = GoBackend(applicationContext)
+        } catch (e: Exception) {
+            backendError = e.message ?: e.javaClass.simpleName
+            logs.add("ERROR", "WARPG", "WireGuard 后端加载失败：$backendError")
+        }
+        if (!GoEngine.available) {
+            logs.add("ERROR", "MASQUE", "Go 引擎未加载（当前 ABI 缺少 liblumenengine.so），MASQUE 通道不可用")
+        }
+    }
+
+    /** 显式拆除：三条通道全关，可重复调用。 */
+    fun teardown() {
+        closeMasque("用户断开")
+        if (warpUp) {
+            try {
+                backend?.setState(warpTunnel, Tunnel.State.DOWN, null)
+                logs.add("INFO", "WARPG", "WireGuard 隧道已关闭")
+            } catch (e: Exception) {
+                logs.add("WARN", "WARPG", "关闭 WireGuard 失败：${e.message ?: e.javaClass.simpleName}")
+            }
+            warpUp = false
+        }
+        connecting = false
+        currentChannelId = null
+        _hint.value = null
+        serviceAlive = false
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        private const val CHANNEL = "lumen_vpn"
+        private const val HEALTH_PROBE = "https://www.gstatic.com/generate_204"
+        private const val NOTIFICATION_ID = 2026
+
+        /** 隧道 MTU：1280 是 WARP / MASQUE 的常用安全值，IPv6 场景也不会分片。 */
+        private const val MTU = 1280
+
+        /** 一次连接最多等多久（引擎内部 H3 池 + H2 池全部试一遍约 30 秒）。 */
+        private const val MASQUE_DEADLINE = 45_000L
+
+        private val _state = MutableStateFlow(ConnState.IDLE)
+        val state = _state.asStateFlow()
+
+        private val _lastError = MutableStateFlow<String?>(null)
+        val lastError = _lastError.asStateFlow()
+
+        /** 连接过程中的实时提示（例如「正在建立 MASQUE 通道（h2）」）。 */
+        private val _hint = MutableStateFlow<String?>(null)
+        val hint = _hint.asStateFlow()
+
+        private val _tunnelTraffic = MutableStateFlow(TunnelTraffic())
+        val tunnelTraffic = _tunnelTraffic.asStateFlow()
+
+        val logs = LogRepository()
+
+        @Volatile
+        private var instance: LumenVpnService? = null
+
+        fun clearError() {
+            _lastError.value = null
+        }
+
+        fun reportError(message: String) {
+            _lastError.value = message
+            _state.value = ConnState.ERROR
+            logs.add("ERROR", "VPN", message)
+        }
+
+        fun prepareIntent(context: Context): Intent? = VpnService.prepare(context)
+
+        fun start(context: Context) {
+            try {
+                _lastError.value = null
+                val intent = Intent(context.applicationContext, LumenVpnService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                reportError("启动服务失败：${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+
+        fun stop(context: Context) {
+            logs.add("INFO", "VPN", "收到断开请求，开始拆除隧道")
+            // 先让当前实例显式拆除隧道，再 stopService。只依赖 stopService 时，
+            // 前台服务有时会残留，隧道仍在线。
+            try {
+                instance?.teardown()
+            } catch (_: Exception) {
+            }
+            try {
+                context.stopService(Intent(context.applicationContext, LumenVpnService::class.java))
+            } catch (_: Exception) {
+            }
+            _lastError.value = null
+            _hint.value = null
+            _state.value = ConnState.IDLE
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        serviceAlive = true
+        if (masqueUp || warpUp) {
+            // 系统重启服务时通知已被清掉，必须重新挂上，否则会被判定为前台服务超时。
+            promoteToForeground(notificationText())
+            return START_STICKY
+        }
+        if (connecting) return START_STICKY
+
+        // Android 14+ 要求前台服务声明类型，并在 startForeground 时传入，
+        // 否则会抛 MissingForegroundServiceTypeException 并导致服务被系统销毁。
+        // 必须在做任何耗时工作之前先把通知挂上去。
+        if (!promoteToForeground("正在建立连接…")) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        _state.value = ConnState.PREPARING
+        val store = SettingsStore(applicationContext)
+        val settings = try {
+            runBlocking { store.settings.first() }
+        } catch (e: Exception) {
+            reportError("读取设置失败：${e.message ?: "未知错误"}")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        connecting = true
+        scope.launch { connectFlow(store, settings) }
+        return START_STICKY
+    }
+
+    /**
+     * 三条通道的调度：MASQUE（H3/H2，由内置 WARP 通道承载）→ WireGuard 兜底。
+     * 任何一步成功都会一直运行到用户断开或网络彻底不可用。
+     */
+    private suspend fun connectFlow(store: SettingsStore, settings: LumenSettings) {
+        settingsCache = settings
+        try {
+            if (runMasque(store, settings)) return
+            if (!serviceAlive) return
+
+            val engine = backend
+            if (engine == null) {
+                reportError("三条通道均不可用：WireGuard 后端未加载（${backendError ?: "未知原因"}）")
+                connecting = false
+                stopSelf()
+                return
+            }
+            logs.add("WARN", "VPN", "MASQUE 通道不可用，回退 WireGuard")
+            // 必须先放掉自己的 TUN：WireGuard 后端会在同一个 VpnService 上重新 establish，
+            // 旧接口不释放会让系统把服务当成两个 VPN 并存。
+            closeMasque("回退 WireGuard")
+            connectWarp(engine, store, firstAttempt = true)
+        } finally {
+            connecting = false
+        }
+    }
+
+    // ---------------------------------------------------------------- MASQUE
+
+    /**
+     * 建立并守住 MASQUE 隧道。
+     * @return true 表示 MASQUE 曾经成功接管过连接（不需要再回退 WireGuard）；
+     *         false 表示从头到尾都没连上，调用方应回退。
+     */
+    private suspend fun runMasque(store: SettingsStore, settings: LumenSettings): Boolean {
+        if (!GoEngine.available) return false
+
+        val profileJson = ensureMasqueProfile(store, settings) ?: return false
+        val prof = MasqueProfile.parse(profileJson) ?: return false
+        val pfd = ensureTun(prof) ?: return false
+        // 通道健康数据仍记在唯一的内置通道上：界面只有一条「WARP · 自动选路」
+        currentChannelId = channelStore?.snapshot()
+            ?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }?.id
+
+        var mode = settings.masqueMode.ifBlank { "auto" }
+        var lastGood = settings.masqueLastGood
+        var failures = 0
+        var everConnected = false
+
+        while (serviceAlive) {
+            _state.value = if (everConnected) ConnState.CONNECTING else ConnState.PREPARING
+            _hint.value = "正在建立 MASQUE 通道（$mode）…"
+
+            val tr = try {
+                MasqueTransport.open(this)
+            } catch (e: Exception) {
+                logs.add("WARN", "MASQUE", "传输 socket 准备失败：${e.message ?: e.javaClass.simpleName}")
+                null
+            }
+            if (tr == null) {
+                failures++
+                if (failures >= 2) return everConnected
+                delay(800)
+                continue
+            }
+
+            transport?.close()
+            transport = tr
+
+            val started = SystemClock.elapsedRealtime()
+            val err = withContext(Dispatchers.IO) {
+                GoEngine.nativeStart(pfd.fd, MTU, mode, profileJson, tr.udpFd, tr.tcpFd, lastGood)
+            }
+            if (err.isNotBlank()) {
+                logs.add("WARN", "MASQUE", "引擎启动失败：$err")
+                closeTransport()
+                failures++
+                if (mode != "auto") mode = "auto" else if (failures >= 3) return everConnected
+                delay(500)
+                continue
+            }
+
+            val info = awaitMasqueConnect()
+            if (info == null) {
+                closeTransport()
+                failures++
+                if (mode != "auto") {
+                    // 记住的协议不通了（换网络了），退回 auto 把另一个协议也试一遍
+                    logs.add("INFO", "MASQUE", "通道 $mode 不可用，改用 auto 重新探测")
+                    mode = "auto"
+                } else if (failures >= 3) {
+                    return everConnected
+                }
+                delay(600)
+                continue
+            }
+
+            // 连上了
+            everConnected = true
+            failures = 0
+            val protocol = info.substringBefore(' ').ifBlank { mode }
+            val host = info.substringAfter(' ', "")
+            runCatching { store.set(Keys.masqueMode, protocol) }
+            if (host.isNotBlank()) {
+                lastGood = host
+                runCatching { store.set(Keys.masqueLastGood, host) }
+            }
+            currentChannelId?.let { channelStore?.markSuccess(it, (SystemClock.elapsedRealtime() - started).toInt()) }
+            masqueUp = true
+            _hint.value = null
+            _state.value = ConnState.CONNECTED
+            logs.add(
+                "INFO", "MASQUE",
+                "已连接 · $protocol $host · 首包 ${SystemClock.elapsedRealtime() - started}ms"
+            )
+            promoteToForeground(notificationText())
+
+            val lost = monitorMasque()
+            masqueUp = false
+            closeTransport()
+            if (!serviceAlive) return true
+
+            logs.add("WARN", "MASQUE", "通道中断：$lost")
+            failures++
+            if (failures >= 3) {
+                reportError("MASQUE 通道多次中断：$lost")
+                return true
+            }
+            _state.value = ConnState.CONNECTING
+            _hint.value = "通道中断，正在重建…"
+            delay(800)
+        }
+        return true
+    }
+
+    /**
+     * 注册一台 MASQUE 设备（与 WG 档案是两台独立设备，密钥体系不同）。
+     *
+     * 注册是直连 api.cloudflareclient.com 的两次 HTTPS，国内网络偶发 TLS 握手中断，
+     * 一次失败不代表不可用，所以重试两次；只有全部失败才回退 WireGuard。
+     */
+    private suspend fun ensureMasqueProfile(store: SettingsStore, settings: LumenSettings): String? {
+        val cached = settings.masqueProfile
+        if (MasqueProfile.parse(cached) != null) return cached
+
+        repeat(2) { attempt ->
+            _hint.value = if (attempt == 0) "正在注册 MASQUE 设备…" else "正在重试注册 MASQUE 设备…"
+            val raw = withContext(Dispatchers.IO) { GoEngine.nativeRegister() }
+            if (MasqueProfile.parse(raw) != null) {
+                runCatching { store.set(Keys.masqueProfile, raw) }
+                logs.add("INFO", "MASQUE", "MASQUE 设备已就绪")
+                return raw
+            }
+            logs.add("WARN", "MASQUE", "设备注册失败（第 ${attempt + 1} 次）：$raw")
+            if (attempt == 0) delay(1_200)
+        }
+        return null
+    }
+
+    /** 建 MASQUE 用的 TUN。只配 IPv4：IPv6 在部分蜂窝网络里不可用，配了反而让 App 先试 IPv6 再回退。 */
+    private fun ensureTun(prof: MasqueProfile): ParcelFileDescriptor? {
+        tun?.let { return it }
+        val pfd = try {
+            val builder = Builder()
+                .setSession("Lumen")
+                .setMtu(MTU)
+                .addAddress(InetAddress.getByName(prof.v4), 32)
+                .addRoute(InetAddress.getByName("0.0.0.0"), 0)
+                .addDnsServer("1.1.1.1")
+                .addDnsServer("1.0.0.1")
+            builder.establish()
+        } catch (e: Exception) {
+            logs.add("ERROR", "MASQUE", "建立 TUN 失败：${e.message ?: e.javaClass.simpleName}")
+            null
+        }
+        if (pfd == null) {
+            reportError("无法建立本地隧道（VPN 授权可能已被撤销）")
+            return null
+        }
+        tun = pfd
+        logs.add("INFO", "MASQUE", "隧道接口已建立 · ${prof.v4}/32 · MTU $MTU")
+        return pfd
+    }
+
+    /** 轮询引擎状态，直到 connected / error / 超时。返回 "<协议> <入口IP>"。 */
+    private suspend fun awaitMasqueConnect(): String? {
+        val start = SystemClock.elapsedRealtime()
+        while (serviceAlive && SystemClock.elapsedRealtime() - start < MASQUE_DEADLINE) {
+            pumpEngineLogs()
+            val st = GoEngine.state()
+            if (st.connected && st.info.isNotBlank()) return st.info
+            // phase 回到 idle 只有一个含义：引擎这一轮已经收摊（失败或停止），
+            // 不把它当终止条件会白等满 MASQUE_DEADLINE。
+            if (st.failed || st.phase == "idle") {
+                logs.add("WARN", "MASQUE", "引擎报错：${st.info}")
+                return null
+            }
+            delay(300)
+        }
+        return null
+    }
+
+    /** 已连接状态的守护：拉日志、刷流量、每 60 秒做一次端到端探活。 */
+    private suspend fun monitorMasque(): String {
+        var probeFails = 0
+        var lastProbe = SystemClock.elapsedRealtime()
+        while (serviceAlive && masqueUp) {
+            delay(700)
+            pumpEngineLogs()
+            val (up, down) = GoEngine.traffic()
+            _tunnelTraffic.value = TunnelTraffic(up, down)
+            val st = GoEngine.state()
+            if (st.failed || st.phase == "idle") return st.info.ifBlank { "引擎报告通道中断" }
+
+            if (SystemClock.elapsedRealtime() - lastProbe >= 60_000) {
+                lastProbe = SystemClock.elapsedRealtime()
+                val code = NetworkProbe.httpsStatus(HEALTH_PROBE, 4_000)
+                if (code == 204 || code == 200) {
+                    probeFails = 0
+                    currentChannelId?.let { channelStore?.markAlive(it) }
+                } else {
+                    probeFails++
+                    currentChannelId?.let { channelStore?.markFailure(it) }
+                    logs.add("WARN", "HEALTH", "探活失败 $probeFails/3（HTTP $code）")
+                    if (probeFails >= 3) return "连续 3 次探活失败"
+                }
+            }
+        }
+        return "服务已停止"
+    }
+
+    /** 把引擎侧排队的日志搬进应用日志，tag 统一成 MASQUE。 */
+    private fun pumpEngineLogs() {
+        val raw = try {
+            GoEngine.nativeLogs()
+        } catch (_: Throwable) {
+            return
+        }
+        if (raw.isBlank()) return
+        raw.lineSequence().filter { it.isNotBlank() }.forEach { logs.add("INFO", "MASQUE", it) }
+    }
+
+    private fun closeTransport() {
+        transport?.close()
+        transport = null
+    }
+
+    /** 关闭 MASQUE 的全部资源。TUN 关掉后系统会收回 VPN，所以只在真正断开时调用。 */
+    private fun closeMasque(reason: String) {
+        val had = masqueUp || tun != null || transport != null
+        runCatching { GoEngine.nativeStop() }
+        closeTransport()
+        runCatching { tun?.close() }
+        tun = null
+        masqueUp = false
+        if (had) logs.add("INFO", "MASQUE", "MASQUE 隧道已关闭（$reason）")
+    }
+
+    // -------------------------------------------------------------- WireGuard
+
+    private suspend fun connectWarp(engine: GoBackend, store: SettingsStore, firstAttempt: Boolean) {
+        _hint.value = "正在回退 WARP · WireGuard…"
+        try {
+            val settings = settingsCache ?: store.settings.first()
+            val profile = WarpClient.ensureProfile(settings.warpProfile, store) { level, tag, msg ->
+                logs.add(level, tag, msg)
+            }
+
+            val channel = channelStore?.snapshot()?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }
+                ?: throw IllegalStateException("内置 WARP 通道缺失，请重新安装应用")
+            // 内置通道里指定了具体端点就用它，否则走候选池。
+            val pinned = if (channel.host.isNotBlank()) WarpEndpoint(channel.host, channel.port) else null
+            val ladder = WarpEndpoints.ladder(profile, pinned ?: WarpEndpoints.parse(settings.warpEndpoint))
+            val cursor = settings.endpointCursor.mod(ladder.size)
+            val endpoint = ladder[cursor]
+            _hint.value = "正在连接通道 ${cursor + 1}/${ladder.size} · ${endpoint.label}"
+
+            val outcome = WarpConnector.connect(
+                engine = engine,
+                tunnel = warpTunnel,
+                profile = profile,
+                endpoint = endpoint,
+                onLog = { level, tag, msg -> logs.add(level, tag, msg) },
+                cancelled = { !serviceAlive }
+            )
+
+            if (!serviceAlive) return
+            warpUp = true
+            currentChannelId = channel.id
+            channelStore?.markSuccess(channel.id, outcome.firstPacketMs)
+            // 成功的端点记为下次的首选，并把游标归零，让下一次连接仍从这个好端点开始。
+            runCatching { store.set(Keys.warpEndpoint, outcome.endpoint.label) }
+            runCatching { store.set(Keys.endpointCursor, 0) }
+            _hint.value = null
+            _state.value = ConnState.CONNECTED
+            logs.add(
+                "INFO", "WARPG",
+                "已连接 · ${channel.name} · ${outcome.endpoint.label} · 首包 ${outcome.firstPacketMs}ms"
+            )
+            promoteToForeground(notificationText())
+            if (firstAttempt) {
+                startWarpStats(engine)
+                startHealthLoop(engine, store)
+            }
+        } catch (e: WarpConnector.Cancelled) {
+            warpUp = false
+            _hint.value = null
+            logs.add("INFO", "WARPG", "连接已被用户取消")
+        } catch (e: Exception) {
+            warpUp = false
+            _hint.value = null
+            // 交棒给下一个候选端点：下次连接（自动重试或用户再点）就不会卡在同一个坏端点上。
+            runCatching { store.set(Keys.endpointCursor, (settingsCache?.endpointCursor ?: 0) + 1) }
+            if (!serviceAlive) return
+            reportError("三条通道均不可用：${e.message ?: e.javaClass.simpleName}")
+            runCatching { engine.setState(warpTunnel, Tunnel.State.DOWN, null) }
+            stopSelf()
+        }
+    }
+
+    /** WireGuard 的上下行字节由 wireguard-go 统计。 */
+    private fun startWarpStats(engine: GoBackend) {
+        scope.launch {
+            while (serviceAlive && warpUp) {
+                val stats = try {
+                    engine.getStatistics(warpTunnel)
+                } catch (_: Exception) {
+                    null
+                }
+                if (stats != null) {
+                    _tunnelTraffic.value = TunnelTraffic(stats.totalTx(), stats.totalRx())
+                }
+                delay(700)
+            }
+        }
+    }
+
+    /**
+     * 运行中探活：每 60 秒一次 204，连续两次失败就重新选端点。
+     * 整个连接周期最多自动切换两次，避免网络真断时反复重连耗电。
+     */
+    private fun startHealthLoop(engine: GoBackend, store: SettingsStore) {
+        scope.launch {
+            var fails = 0
+            var switches = 0
+            while (serviceAlive && warpUp) {
+                delay(60_000)
+                if (!serviceAlive || !warpUp) break
+
+                val code = NetworkProbe.httpsStatus(HEALTH_PROBE, 4_000)
+                if (code == 204 || code == 200) {
+                    fails = 0
+                    currentChannelId?.let { channelStore?.markAlive(it) }
+                    continue
+                }
+
+                fails++
+                currentChannelId?.let { channelStore?.markFailure(it) }
+                logs.add("WARN", "HEALTH", "探活失败 $fails/2（HTTP $code）")
+                if (fails < 2) continue
+
+                if (switches >= 2) {
+                    logs.add("WARN", "HEALTH", "已自动切换 $switches 次仍未恢复，停止重连并保留当前状态")
+                    break
+                }
+                switches++
+                fails = 0
+                logs.add("WARN", "HEALTH", "连续 2 次探活失败，重新选择端点")
+                _hint.value = "网络异常，正在重新选择通道…"
+                _state.value = ConnState.CONNECTING
+                // 保持 TUN 不降：一降系统就会收走整个服务，重连也就没机会了。
+                // warpUp 先清零，等新端点真跑出首包再置回，避免界面提前显示「已连接」。
+                warpUp = false
+                connectWarp(engine, store, firstAttempt = false)
+                _hint.value = null
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- 基础设施
+
+    private fun notificationText(): String = when {
+        masqueUp -> "MASQUE 全流量运行中"
+        warpUp -> "WARP 全流量运行中"
+        else -> "正在建立连接…"
+    }
+
+    /** 以正确的 foregroundServiceType 启动前台通知；失败时把原因暴露给界面。 */
+    private fun promoteToForeground(text: String): Boolean = try {
+        val n = notification(text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceCompat.startForeground(
+                this, NOTIFICATION_ID, n,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, n)
+        }
+        true
+    } catch (e: Exception) {
+        reportError("前台服务通知失败：${e.message ?: e.javaClass.simpleName}")
+        false
+    }
+
+    private fun notification(text: String): Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW
+            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_tile_lumen)
+            .setContentTitle(getString(R.string.vpn_notification_title))
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        // 连接还没建完就被系统收走（例如隧道被断开、用户从系统设置里停了 VPN），
+        // 不能静默回到 IDLE，否则界面看起来像「点了没反应」。
+        val pending = _state.value == ConnState.PREPARING || _state.value == ConnState.CONNECTING
+        teardown()
+        scope.cancel()
+        when {
+            _state.value == ConnState.ERROR -> Unit
+            pending -> reportError("连接被中断：隧道未能建立，请重新连接")
+            else -> _state.value = ConnState.IDLE
+        }
+        _tunnelTraffic.value = TunnelTraffic()
+        super.onDestroy()
+    }
+}

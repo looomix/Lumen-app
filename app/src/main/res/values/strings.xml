@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lumen</string>
+    <string name="quick_tile_label">Lumen 隐私网络</string>
+    <string name="notification_channel">网络连接状态</string>
+    <string name="vpn_notification_title">Lumen 正在保护你的连接</string>
+    <string name="vpn_notification_text">WARP 隧道已就绪</string>
+    <string name="vpn_starting">正在建立连接…</string>
+</resources>

@@ -1,0 +1,154 @@
+package com.lumen.network
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lumen.network.ui.MainViewModel
+import com.lumen.network.ui.screens.HomeScreen
+import com.lumen.network.ui.screens.SettingsScreen
+import com.lumen.network.ui.screens.ToolsScreen
+import com.lumen.network.ui.theme.LumenTheme
+import com.lumen.network.ui.theme.LocalLumenColors
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var vm: MainViewModel
+
+    private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (::vm.isInitialized) vm.onPermissionResult(result.resultCode == RESULT_OK)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
+
+        vm = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                    return MainViewModel(application) as T
+                }
+            }
+        )[MainViewModel::class.java]
+
+        setContent {
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            val snackbar = remember { SnackbarHostState() }
+            LaunchedEffect(Unit) {
+                vm.permissionRequests.collect { intent -> vpnPermission.launch(intent) }
+            }
+            LaunchedEffect(Unit) {
+                vm.toast.collect { msg -> snackbar.showSnackbar(msg) }
+            }
+            LumenTheme(themeMode = settings.theme) {
+                AppContent(vm, snackbar)
+            }
+        }
+    }
+}
+
+private data class Tab(val route: String, val icon: ImageVector, val label: String)
+
+/**
+ * 页面切换使用单一的 tab 状态，而不是导航回退栈：
+ * 任何页面点底栏都会直接落到目标页，不存在"点了没反应"的可能；
+ * 系统返回键在非首页时也会先回到首页。
+ */
+@Composable
+private fun AppContent(vm: MainViewModel, snackbar: SnackbarHostState) {
+    val c = LocalLumenColors.current
+    var tab by rememberSaveable { mutableStateOf("home") }
+
+    BackHandler(enabled = tab != "home") {
+        tab = "home"
+    }
+
+    val tabs = listOf(
+        Tab("home", Icons.Filled.Home, "首页"),
+        Tab("tools", Icons.Filled.Build, "工具"),
+        Tab("settings", Icons.Filled.Settings, "设置")
+    )
+
+    Scaffold(
+        containerColor = c.bg,
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            NavigationBar(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
+                containerColor = c.bgElevated.copy(alpha = 0.94f),
+                tonalElevation = 0.dp,
+                windowInsets = WindowInsets(0, 0, 0, 0)
+            ) {
+                tabs.forEach { item ->
+                    NavigationBarItem(
+                        selected = tab == item.route,
+                        onClick = {
+                            tab = item.route
+                        },
+                        icon = { Icon(item.icon, contentDescription = item.label) },
+                        label = { Text(item.label, fontSize = 10.sp) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = c.primary,
+                            selectedTextColor = c.primary,
+                            unselectedIconColor = c.textSub,
+                            unselectedTextColor = c.textSub,
+                            indicatorColor = c.primary.copy(alpha = 0.14f)
+                        )
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            com.lumen.network.ui.components.AuroraBackground(Modifier.fillMaxSize())
+            when {
+                tab == "tools" -> ToolsScreen(vm)
+                tab == "settings" -> SettingsScreen(vm)
+                else -> HomeScreen(vm)
+            }
+        }
+    }
+}

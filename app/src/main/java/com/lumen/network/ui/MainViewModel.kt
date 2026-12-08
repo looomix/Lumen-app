@@ -1,0 +1,270 @@
+package com.lumen.network.ui
+
+import android.app.Application
+import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.lumen.network.core.LumenVpnService
+import com.lumen.network.core.NetworkProbe
+import com.lumen.network.data.Channel
+import com.lumen.network.data.ChannelStore
+import com.lumen.network.data.ConnState
+import com.lumen.network.data.Keys
+import com.lumen.network.data.QualitySnapshot
+import com.lumen.network.data.SettingsStore
+import com.lumen.network.data.SpeedSample
+import com.lumen.network.data.TunnelTraffic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 自检项状态。 */
+enum class CheckState { SKIP, RUNNING, PASS, FAIL }
+
+data class CheckItem(
+    val name: String,
+    val state: CheckState = CheckState.SKIP,
+    val detail: String = "未检测"
+)
+
+/**
+ * 单一数据面（WARP）下的界面状态。
+ *
+ * 这里只保留「连接 / 状态 / 流量 / 自检 / 日志」这几件事：
+ * 路由规则、加密 DNS、广告拦截、本地代理、上游 SOCKS5 在 WARP 全流量模式下都没有落点，
+ * 全部删除，不再用「不生效的开关」占位。
+ */
+class MainViewModel(private val app: Application) : AndroidViewModel(app) {
+
+    private val store = SettingsStore(app)
+    private val channelStore = ChannelStore.get(app).also { it.ensureBuiltins() }
+
+    val settings: StateFlow<com.lumen.network.data.LumenSettings> =
+        store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, com.lumen.network.data.LumenSettings())
+    val channels: StateFlow<List<Channel>> = channelStore.channels
+
+    val connState: StateFlow<ConnState> = LumenVpnService.state
+    val hint: StateFlow<String?> = LumenVpnService.hint
+    val tunnelTraffic: StateFlow<TunnelTraffic> = LumenVpnService.tunnelTraffic
+    val logs = LumenVpnService.logs
+
+    private val _quality = MutableStateFlow(QualitySnapshot(0, 0, 0.0, 0))
+    val quality: StateFlow<QualitySnapshot> = _quality.asStateFlow()
+
+    private val _samples = MutableStateFlow<List<SpeedSample>>(emptyList())
+    val samples: StateFlow<List<SpeedSample>> = _samples.asStateFlow()
+
+    private val _publicIp = MutableStateFlow("—")
+    val publicIp: StateFlow<String> = _publicIp.asStateFlow()
+
+    private val _checks = MutableStateFlow(
+        listOf(
+            CheckItem("基础网络"),
+            CheckItem("DNS 解析"),
+            CheckItem("境外站点"),
+            CheckItem("WARP 隧道")
+        )
+    )
+    val checks: StateFlow<List<CheckItem>> = _checks.asStateFlow()
+
+    private val _checking = MutableStateFlow(false)
+    val checking: StateFlow<Boolean> = _checking.asStateFlow()
+
+    private val _permissionRequests = MutableSharedFlow<android.content.Intent>(extraBufferCapacity = 1)
+    val permissionRequests: SharedFlow<android.content.Intent> = _permissionRequests
+
+    private val _toast = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val toast: SharedFlow<String> = _toast
+
+    init {
+        viewModelScope.launch {
+            LumenVpnService.lastError.collect { message ->
+                if (!message.isNullOrBlank()) _toast.emit(message)
+            }
+        }
+        // 连上之后延迟与出口 IP 都会变，这里在状态跃迁时补一次刷新，
+        // 避免首页一直显示直连时的旧数据。
+        viewModelScope.launch {
+            var previous = ConnState.IDLE
+            connState.collect { current ->
+                if (current == ConnState.CONNECTED && previous != ConnState.CONNECTED) refreshQuality()
+                previous = current
+            }
+        }
+        refreshQuality()
+    }
+
+    fun toggleConnection() {
+        try {
+            if (connState.value == ConnState.CONNECTED || connState.value == ConnState.CONNECTING ||
+                connState.value == ConnState.PREPARING
+            ) {
+                LumenVpnService.stop(app)
+                return
+            }
+            LumenVpnService.clearError()
+            autoRetries = 0
+            val prepare = try {
+                LumenVpnService.prepareIntent(app.applicationContext)
+            } catch (e: Exception) {
+                addLog("ERROR", "VPN", "VPN 授权检查失败：${e.message ?: e.javaClass.simpleName}")
+                null
+            }
+            if (prepare != null) {
+                // 授权弹窗由系统托管，等待用户操作，不在这里做超时判断。
+                viewModelScope.launch { _permissionRequests.emit(prepare) }
+            } else {
+                LumenVpnService.start(app.applicationContext)
+                viewModelScope.launch { watchConnection() }
+                viewModelScope.launch { refreshPublicIp() }
+            }
+        } catch (e: Exception) {
+            addLog("ERROR", "VPN", "切换连接失败：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /** 自动换端点重试的次数上限：一次点击最多串三个候选，再多就该换网络了。 */
+    private var autoRetries = 0
+
+    /**
+     * 给连接流程兜底：连不上就自动换一个端点重来，全部不行再明确报错。
+     *
+     * 换端点不能在同一次连接里做——TUN 一断系统就会收走 VpnService，
+     * 所以这里是「重开服务」，游标由服务侧推进。
+     */
+    private suspend fun watchConnection() {
+        // 一次连接里服务侧会把 MASQUE（H3→H2）与 WireGuard 都试一遍，90 秒不够。
+        // 上限 120 秒：再多就不是端点的问题，而是当前网络彻底不通外网。
+        val deadline = System.currentTimeMillis() + 120_000
+        while (System.currentTimeMillis() < deadline) {
+            delay(300)
+            when (connState.value) {
+                ConnState.CONNECTED -> {
+                    autoRetries = 0
+                    return
+                }
+                ConnState.ERROR -> {
+                    if (autoRetries >= 1) return
+                    autoRetries++
+                    addLog("INFO", "VPN", "首次失败，自动再试一次（$autoRetries/1）")
+                    delay(600)
+                    LumenVpnService.clearError()
+                    LumenVpnService.start(app.applicationContext)
+                }
+                else -> Unit
+            }
+        }
+        if (connState.value != ConnState.CONNECTED) {
+            LumenVpnService.reportError("连接超时：MASQUE 与 WireGuard 通道都未建立，可更换网络后重试")
+        }
+    }
+
+    /** 重新注册 WARP 账号（换一个干净账号，出口 IP 也会变）。 */
+    fun resetWarp() = viewModelScope.launch {
+        val wasConnected = connState.value == ConnState.CONNECTED
+        if (wasConnected) {
+            LumenVpnService.stop(app)
+            delay(600)
+        }
+        store.set(Keys.warpProfile, "")
+        // 换账号就重新扫端点：旧端点在同一网络下仍可用，但换号后重扫一次更稳。
+        store.set(Keys.warpEndpoint, "")
+        _toast.emit("已清除 WARP 账号，下次连接会重新注册并重新探测端点")
+    }
+
+    fun onPermissionResult(granted: Boolean) {
+        if (granted) {
+            LumenVpnService.clearError()
+            LumenVpnService.start(app.applicationContext)
+            viewModelScope.launch { watchConnection() }
+            viewModelScope.launch { refreshPublicIp() }
+        } else {
+            LumenVpnService.reportError("已取消 VPN 授权，隧道未启用")
+            viewModelScope.launch { _toast.emit("需要 VPN 授权才能启用隐私隧道") }
+        }
+    }
+
+    /** 给界面用的轻提示，避免 UI 层直接操作内部 SharedFlow。 */
+    suspend fun <T> update(key: Preferences.Key<T>, value: T) {
+        store.set(key, value)
+    }
+
+    fun refreshQuality() = viewModelScope.launch {
+        val result = NetworkProbe.measure { sample ->
+            _samples.value = (_samples.value + sample).takeLast(30)
+        }
+        _quality.value = result
+        refreshPublicIp()
+    }
+
+    private suspend fun refreshPublicIp() {
+        _publicIp.value = withContext(Dispatchers.IO) {
+            runCatching { NetworkProbe.publicIp() }.getOrDefault("—")
+        }
+    }
+
+    /** 逐项自检：只检查 WARP 这一条数据面是否真的能用。 */
+    fun runSelfTest() = viewModelScope.launch {
+        if (_checking.value) return@launch
+        _checking.value = true
+        _checks.value = _checks.value.map { it.copy(state = CheckState.RUNNING, detail = "检测中…") }
+
+        fun set(name: String, state: CheckState, detail: String) {
+            _checks.value = _checks.value.map { item ->
+                if (item.name == name) item.copy(state = state, detail = detail) else item
+            }
+        }
+
+        val ip = NetworkProbe.publicIp()
+        if (ip != "未知" && ip.isNotBlank()) set("基础网络", CheckState.PASS, "出口 IP $ip")
+        else set("基础网络", CheckState.FAIL, "无法访问外网")
+
+        val dnsIp = NetworkProbe.systemDnsTest()
+        if (dnsIp != null) set("DNS 解析", CheckState.PASS, "www.baidu.com → $dnsIp")
+        else set("DNS 解析", CheckState.FAIL, "系统解析失败")
+
+        if (connState.value == ConnState.CONNECTED) {
+            val code = NetworkProbe.httpsStatus("https://www.google.com/generate_204")
+            if (code == 204 || code == 200) {
+                set("境外站点", CheckState.PASS, "经 WARP 访问 Google 成功（HTTP $code）")
+            } else {
+                set("境外站点", CheckState.FAIL, "经 WARP 访问 Google 失败（${if (code == 0) "连接失败" else "HTTP $code"}）")
+            }
+        } else {
+            set("境外站点", CheckState.SKIP, "隧道未开启，无法验证境外站点")
+        }
+
+        when (connState.value) {
+            ConnState.CONNECTED -> {
+                val tt = tunnelTraffic.value
+                set(
+                    "WARP 隧道", CheckState.PASS,
+                    "运行中 · ↑${formatTraffic(tt.upBytes)} ↓${formatTraffic(tt.downBytes)} · 出口已切换为 Cloudflare"
+                )
+            }
+            ConnState.ERROR -> set("WARP 隧道", CheckState.FAIL, "隧道建立失败，请查看日志")
+            else -> set("WARP 隧道", CheckState.SKIP, "隧道未开启")
+        }
+
+        _checking.value = false
+        _toast.emit("网络自检完成")
+    }
+
+    private fun formatTraffic(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+        else -> String.format("%.1f MB", bytes / 1024.0 / 1024.0)
+    }
+
+    fun addLog(level: String, tag: String, message: String) = LumenVpnService.logs.add(level, tag, message)
+
+    fun clearLogs() = LumenVpnService.logs.clear()
+}
