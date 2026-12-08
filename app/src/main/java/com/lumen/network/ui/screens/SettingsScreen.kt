@@ -1,9 +1,12 @@
 package com.lumen.network.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,11 +14,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -23,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lumen.network.data.Keys
+import com.lumen.network.data.Protocol
 import com.lumen.network.data.ThemeMode
 import com.lumen.network.ui.MainViewModel
 import android.content.Intent
@@ -51,7 +61,7 @@ fun SettingsScreen(vm: MainViewModel) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(20.dp))
-            TopBar("设置", "外观、开机自连与 Cloudflare 账号")
+            TopBar("设置", "外观、连接协议与 Cloudflare 账号")
             Spacer(Modifier.height(14.dp))
 
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -80,6 +90,23 @@ fun SettingsScreen(vm: MainViewModel) {
                             Spacer(Modifier.height(10.dp))
                             Text(
                                 "固定策略：全流量进入隧道，DNS 由 WARP 托管，MTU 1280。没有其它选项，也就没有调错的可能。",
+                                color = c.textSub, fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+                item {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(18.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("连接协议", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text("切换将重连", color = c.textSub, fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            ProtocolPicker(s.protocolMode) { scope.launch { vm.applyProtocol(it.key) } }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "自动：H3 与 H2 同时拨，先出首包者胜。手动选某条时只拨那一条；若 MASQUE 全部不通，会切到 WireGuard 并提示重开应用（两套 Go 运行时不能同进程）。",
                                 color = c.textSub, fontSize = 11.sp
                             )
                         }
@@ -120,7 +147,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             Text("关于", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(10.dp))
                             SettingLine("版本", "Lumen ${com.lumen.network.BuildConfig.VERSION_NAME} (${com.lumen.network.BuildConfig.VERSION_CODE}) · 三通道")
-                            SettingLine("数据面", "MASQUE H3 / H2 → WireGuard 兜底")
+                            SettingLine("数据面", "MASQUE H3 / H2 / WireGuard，可切换")
                             SettingLine("权限", "仅 VPN 服务，无存储、无定位、无通讯录")
                             SettingLine("日志", "只在本机，脱敏后保存")
                             if (updateTag != null) {
@@ -146,6 +173,59 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProtocolPicker(current: Protocol, onPick: (Protocol) -> Unit) {
+    val c = LocalLumenColors.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(c.surfaceStrong)
+                .border(1.dp, c.border, RoundedCornerShape(14.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(current.label, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(2.dp))
+                Text(current.detail, color = c.textSub, fontSize = 11.sp)
+            }
+            Text("⌄", color = c.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(c.surface)
+        ) {
+            Protocol.entries.forEach { p ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                p.label,
+                                color = if (p == current) c.primary else c.text,
+                                fontSize = 14.sp,
+                                fontWeight = if (p == current) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Text(p.detail, color = c.textSub, fontSize = 11.sp)
+                        }
+                    },
+                    trailingIcon = {
+                        if (p == current) Text("✓", color = c.primary, fontSize = 14.sp)
+                    },
+                    onClick = {
+                        expanded = false
+                        onPick(p)
+                    }
+                )
             }
         }
     }

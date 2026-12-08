@@ -23,6 +23,7 @@ import com.lumen.network.data.ChannelStore
 import com.lumen.network.data.ConnState
 import com.lumen.network.data.Keys
 import com.lumen.network.data.LogRepository
+import com.lumen.network.data.Protocol
 import com.lumen.network.data.LumenSettings
 import com.lumen.network.data.SettingsStore
 import com.lumen.network.data.TunnelTraffic
@@ -62,6 +63,9 @@ class LumenVpnService : GoBackend.VpnService() {
     /** WARP over WireGuard 的官方 userspace 后端（只在 MASQUE 全部失败时才用）。 */
     @Volatile private var backend: GoBackend? = null
     @Volatile private var backendError: String? = null
+
+    /** liblumenengine 是否已经在本进程里载入过（只有跑 MASQUE 才会置 true）。 */
+    @Volatile private var engineLoaded = false
     /** 正在承载流量的是 WireGuard 隧道。 */
     @Volatile private var warpUp = false
     /** 正在承载流量的是 MASQUE 隧道（H3 或 H2）。 */
@@ -127,14 +131,10 @@ class LumenVpnService : GoBackend.VpnService() {
             backendError = e.message ?: e.javaClass.simpleName
             logs.add("ERROR", "WARPG", "WireGuard 后端加载失败：$backendError")
         }
-        // 两个 Go 运行时（libwg-go 与 liblumenengine）在同一进程里必须先载 wg-go、再载引擎：
-        // 顺序反了会在 GoBackend 构造时稳定 signal 11（本次真机排查的直接原因）。
-        // 载入要 100–300ms，放 IO 线程做，别卡主线程。
-        scope.launch {
-            if (!GoEngine.available) {
-                logs.add("ERROR", "MASQUE", "Go 引擎未加载（当前 ABI 缺少 liblumenengine.so），MASQUE 通道不可用")
-            }
-        }
+        // 两个 Go 运行时（libwg-go 与 liblumenengine）不能共存于同一进程：
+        // 谁后载入，谁就接管 SIGSEGV 处理，另一套内核一跑就崩。
+        // 所以这里不做任何预热——只有真正要跑 MASQUE 时才去碰 GoEngine（见 connectFlow），
+        // 选 WireGuard 的进程则永远不载入 liblumenengine。
         // 网络一换（Wi-Fi → 蜂窝、换卡、飞行模式恢复），底层 socket 立即失效。
         // 只靠 60 秒一次的探活要连失败 3 次才反应，这里直接通知守护循环重建。
         runCatching {
@@ -297,8 +297,20 @@ class LumenVpnService : GoBackend.VpnService() {
     private suspend fun connectFlow(store: SettingsStore, settings: LumenSettings) {
         settingsCache = settings
         try {
-            // runMasque 内部有三次重试可能抛出 IO / JNI 异常；不接住的话协程会静默取消，
-            // 界面就一直停在「正在连接」，用户只能杀进程。
+            // 用户手动选了 WireGuard：不碰 MASQUE，也不载入 liblumenengine，
+            // 让这个进程里只有 wireguard-go 一套 Go 运行时。
+            if (settings.protocolMode == Protocol.WG) {
+                logs.add("INFO", "VPN", "按设置使用 WireGuard（本进程不载入 MASQUE 引擎）")
+                val engine = backend
+                if (engine == null) {
+                    reportError("WireGuard 后端未加载（${backendError ?: "未知原因"}）")
+                    stopSelf()
+                    return
+                }
+                connectWarp(engine, store, firstAttempt = true)
+                return
+            }
+
             val masqueOk = try {
                 runMasque(store, settings)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -310,18 +322,12 @@ class LumenVpnService : GoBackend.VpnService() {
             if (masqueOk) return
             if (!serviceAlive) return
 
-            val engine = backend
-            if (engine == null) {
-                reportError("三条通道均不可用：WireGuard 后端未加载（${backendError ?: "未知原因"}）")
-                connecting = false
-                stopSelf()
-                return
-            }
-            logs.add("WARN", "VPN", "MASQUE 通道不可用，回退 WireGuard")
-            // 必须先放掉自己的 TUN：WireGuard 后端会在同一个 VpnService 上重新 establish，
-            // 旧接口不释放会让系统把服务当成两个 VPN 并存。
-            closeMasque("回退 WireGuard")
-            connectWarp(engine, store, firstAttempt = true)
+            // 进程里已经载入了 liblumenengine，此时再调 wireguard-go 会 SIGSEGV（两套 Go 运行时冲突），
+            // 所以不在同一次连接里硬切，改为把协议落到 WireGuard 并请用户重开应用（新进程只载 wg-go）。
+            logs.add("WARN", "VPN", "MASQUE 通道不可用；同进程不能改用 WireGuard，已把协议切到 WireGuard")
+            runCatching { store.set(Keys.protocol, Protocol.WG.key) }
+            reportError("当前网络走不通 MASQUE（H3/H2 都不通），已切换到 WireGuard；请关掉再重新打开 Lumen 后点连接")
+            stopSelf()
         } finally {
             connecting = false
         }
@@ -335,6 +341,7 @@ class LumenVpnService : GoBackend.VpnService() {
      *         false 表示从头到尾都没连上，调用方应回退。
      */
     private suspend fun runMasque(store: SettingsStore, settings: LumenSettings): Boolean {
+        engineLoaded = true
         if (!GoEngine.available) return false
 
         val profileJson = ensureMasqueProfile(store, settings) ?: return false
@@ -344,9 +351,11 @@ class LumenVpnService : GoBackend.VpnService() {
         currentChannelId = channelStore?.snapshot()
             ?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }?.id
 
-        // 协议不再记忆：记住 "h3" 会让引擎下次只拨 H3，一旦那个入口的 UDP 被丢包
-        // 就要白等满 8 秒预算（实测首包 9.9s）。保持 auto，H3 与 H2 每次并行竞速。
-        val mode = "auto"
+        // 默认 auto：H3 与 H2 每次并行竞速。用户手动指定 h3 / h2 时只拨那一条，
+        // 但仍保留 3 次重试与「失败回退 WireGuard」，不会出现选错就永远连不上。
+        val proto = settings.protocolMode
+        val mode = if (proto == Protocol.H3 || proto == Protocol.H2) proto.key else "auto"
+        val wantTcp = mode != Protocol.H3.key
         val netKey = networkKey()
         // 每个网络记各自己的入口：蜂窝能走的 IP 在有些 Wi-Fi 上会被 reset，
         // 全局只记一个会让换网后的第一次拨号白等一轮超时。
@@ -356,11 +365,15 @@ class LumenVpnService : GoBackend.VpnService() {
 
         while (serviceAlive) {
             _state.value = if (everConnected) ConnState.CONNECTING else ConnState.PREPARING
-            _hint.value = "正在建立 MASQUE 通道（H3 / H2 竞速）…"
+            _hint.value = when (mode) {
+                Protocol.H3.key -> "正在建立 MASQUE 通道（HTTP/3 · UDP 443）…"
+                Protocol.H2.key -> "正在建立 MASQUE 通道（HTTP/2 · TCP 443）…"
+                else -> "正在建立 MASQUE 通道（H3 / H2 竞速）…"
+            }
 
             val tr = try {
                 // 已知走 h3 的网络不必再花时间拨 TCP；只有可能用到 H2 时才准备它。
-                MasqueTransport.open(this, wantTcp = true)
+                MasqueTransport.open(this, wantTcp = wantTcp)
             } catch (e: Exception) {
                 logs.add("WARN", "MASQUE", "传输 socket 准备失败：${e.message ?: e.javaClass.simpleName}")
                 null
@@ -567,6 +580,7 @@ class LumenVpnService : GoBackend.VpnService() {
 
     /** 把引擎侧排队的日志搬进应用日志，tag 统一成 MASQUE。 */
     private fun pumpEngineLogs() {
+        if (!engineLoaded) return
         val raw = try {
             GoEngine.nativeLogs()
         } catch (_: Throwable) {
@@ -599,7 +613,9 @@ class LumenVpnService : GoBackend.VpnService() {
     /** 关闭 MASQUE 的全部资源。TUN 关掉后系统会收回 VPN，所以只在真正断开时调用。 */
     private fun closeMasque(reason: String) {
         val had = masqueUp || tun != null || transport != null
-        stopEngine()
+        // 只有真跑过 MASQUE 才碰 GoEngine：WireGuard 模式下一旦载入 liblumenengine，
+        // 两套 Go 运行时就会互相踩信号处理，后续 wireguard-go 调用必然 SIGSEGV。
+        if (engineLoaded) stopEngine()
         closeTransport()
         runCatching { tun?.close() }
         tun = null

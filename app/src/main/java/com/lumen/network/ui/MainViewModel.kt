@@ -197,6 +197,34 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         _toast.emit("已清除 WARP 账号，下次连接会重新注册并重新探测端点")
     }
 
+    /**
+     * 切换连接协议。已连接时直接按新协议重连（参考做法：切换即重连），
+     * 未连接时只落盘，下次点连接生效。
+     */
+    fun applyProtocol(key: String) = viewModelScope.launch {
+        val proto = com.lumen.network.data.Protocol.from(key)
+        if (settings.value?.protocol == proto.key) return@launch
+        val wasConnected = connState.value == ConnState.CONNECTED
+        update(Keys.protocol, proto.key)
+        _toast.emit(if (wasConnected) "已切换到 ${proto.label}，正在重连…" else "已切换到 ${proto.label}")
+        if (!wasConnected) return@launch
+        LumenVpnService.stop(app)
+        delay(800)
+        try {
+            val prepare = LumenVpnService.prepareIntent(app.applicationContext)
+            if (prepare != null) {
+                _permissionRequests.emit(prepare)
+            } else {
+                LumenVpnService.clearError()
+                LumenVpnService.start(app.applicationContext)
+                watchConnection()
+                refreshPublicIp()
+            }
+        } catch (e: Exception) {
+            addLog("ERROR", "VPN", "切换协议后重连失败：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
     fun onPermissionResult(granted: Boolean) {
         if (granted) {
             LumenVpnService.clearError()

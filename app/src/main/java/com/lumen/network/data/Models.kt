@@ -10,6 +10,22 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+/**
+ * 连接协议：默认让引擎自己竞速，也可以手动指定一条通道。
+ * key 直接作为引擎 nativeStart 的 mode 传下去（engine 只认 auto / h3 / h2），
+ * WG 不进引擎，由 Kotlin 侧跳过 MASQUE 直接走 WireGuard。
+ */
+enum class Protocol(val key: String, val label: String, val detail: String) {
+    AUTO("auto", "自动（H3 / H2 竞速）", "两条通道同时拨，先出首包者胜；都不通时提示切到 WireGuard"),
+    H3("h3", "MASQUE · HTTP/3", "UDP 443，延迟最低；网络封 UDP 时会失败"),
+    H2("h2", "MASQUE · HTTP/2", "TCP 443，几乎所有网络都放行，蜂窝下最稳"),
+    WG("wg", "WireGuard", "UDP 2408，独立内核实现；前两条都不通时用它");
+
+    companion object {
+        fun from(key: String): Protocol = entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
 data class SpeedSample(val time: Long, val value: Double)
 
 /** 隧道真实流量统计：上行=应用到网络，下行=网络回应用。 */
@@ -49,8 +65,12 @@ data class LumenSettings(
     /** 上次成功的 MASQUE 入口 IP（全局兜底）。 */
     val masqueLastGood: String = "",
     /** 按网络指纹记的上次成功入口，见 [SettingsStore.rememberMasqueHost]。 */
-    val masqueLastGoodByNet: Map<String, String> = emptyMap()
-)
+    val masqueLastGoodByNet: Map<String, String> = emptyMap(),
+    /** 用户在设置页选的连接协议（默认自动竞速）。 */
+    val protocol: String = Protocol.AUTO.key
+) {
+    val protocolMode: Protocol get() = Protocol.from(protocol)
+}
 
 /** Cloudflare WARP 账号配置（注册接口返回），用于生成 WireGuard 配置。 */
 data class WarpProfile(

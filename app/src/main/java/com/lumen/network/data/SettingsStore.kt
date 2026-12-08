@@ -31,6 +31,9 @@ object Keys {
 
     /** 按网络指纹记的上次成功入口：{"cell":"162.159.198.2","wifi":"162.159.198.1"}。 */
     val masqueLastGoodByNet = stringPreferencesKey("masque_last_good_by_net")
+
+    /** 连接协议：auto / h3 / h2 / wg。 */
+    val protocol = stringPreferencesKey("protocol")
 }
 
 /**
@@ -48,7 +51,8 @@ class SettingsStore(private val context: Context) {
             endpointCursor = p[Keys.endpointCursor] ?: 0,
             masqueProfile = p[Keys.masqueProfile] ?: "",
             masqueLastGood = p[Keys.masqueLastGood] ?: "",
-            masqueLastGoodByNet = parseHostMap(p[Keys.masqueLastGoodByNet] ?: "")
+            masqueLastGoodByNet = parseHostMap(p[Keys.masqueLastGoodByNet] ?: ""),
+            protocol = Protocol.from(p[Keys.protocol] ?: "").key
         )
     }
 
