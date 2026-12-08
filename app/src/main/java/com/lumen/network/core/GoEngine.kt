@@ -67,6 +67,48 @@ object GoEngine {
     /** 注册一台 MASQUE 设备，返回档案 JSON；失败返回 "ERR: …"。要放在 IO 线程调用。 */
     external fun nativeRegister(): String
 
+    /** 生成 X25519 密钥对，返回 "私钥base64|公钥base64"；失败返回 "ERR: …"。 */
+    external fun nativeKeyPair(): String
+
+    /** WireGuard 自己的 UDP socket fd（"IPv4fd|IPv6fd"），Kotlin 侧要用 VpnService.protect() 保护它们。 */
+    external fun nativeWgFds(): String
+
+    /** 解析 nativeWgFds；失败返回空数组。 */
+    fun wgFds(): List<Int> {
+        val raw = try {
+            nativeWgFds()
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        return raw.split('|').mapNotNull { it.toIntOrNull() }.filter { it > 0 }
+    }
+
+    /**
+     * 让引擎里的 WireGuard 开始握手。必须在 [wgFds] 都被 VpnService.protect() 之后调用，
+     * 否则第一个握手包会被自己的 TUN 吞掉。返回空串表示成功。
+     */
+    external fun nativeWgStartIO(): String
+
+    fun startWgIO(): String = try {
+        nativeWgStartIO()
+    } catch (e: Throwable) {
+        "ERR: " + (e.message ?: e.javaClass.simpleName)
+    }
+
+    /** 解析 nativeKeyPair 的结果；失败返回 null。 */
+    fun keyPair(): Pair<String, String>? {
+        val raw = try {
+            nativeKeyPair()
+        } catch (_: Throwable) {
+            return null
+        }
+        if (!raw.contains('|') || raw.startsWith("ERR:")) return null
+        val priv = raw.substringBefore('|')
+        val pub = raw.substringAfter('|')
+        if (priv.isBlank() || pub.isBlank()) return null
+        return priv to pub
+    }
+
     data class State(val phase: Phase, val info: String) {
         val connected: Boolean get() = phase == Phase.CONNECTED
         val failed: Boolean get() = phase == Phase.ERROR

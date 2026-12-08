@@ -28,8 +28,6 @@ import com.lumen.network.data.LumenSettings
 import com.lumen.network.data.SettingsStore
 import com.lumen.network.data.TunnelTraffic
 import com.lumen.network.data.formatBytes
-import com.wireguard.android.backend.GoBackend
-import com.wireguard.android.backend.Tunnel
 import java.net.InetAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -55,19 +53,15 @@ import kotlinx.coroutines.withContext
  *
  * 三条通道共用「Cloudflare WARP 出口」，界面上是同一个开关，用户不需要选协议。
  */
-class LumenVpnService : GoBackend.VpnService() {
+class LumenVpnService : VpnService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var serviceAlive = true
 
-    /** WARP over WireGuard 的官方 userspace 后端（只在 MASQUE 全部失败时才用）。 */
-    @Volatile private var backend: GoBackend? = null
-    @Volatile private var backendError: String? = null
-
     /** liblumenengine 是否已经在本进程里载入过（只有跑 MASQUE 才会置 true）。 */
     @Volatile private var engineLoaded = false
     /** 正在承载流量的是 WireGuard 隧道。 */
-    @Volatile private var warpUp = false
+    @Volatile private var wgUp = false
     /** 正在承载流量的是 MASQUE 隧道（H3 或 H2）。 */
     @Volatile private var masqueUp = false
     /** 连接流程正在跑，用于阻止重复点击。 */
@@ -87,32 +81,11 @@ class LumenVpnService : GoBackend.VpnService() {
     private var lastNotifyAt = 0L
     /** 网络回调句柄，onDestroy 要注销，否则服务销毁后仍持有实例。 */
     private var netCallback: ConnectivityManager.NetworkCallback? = null
-    /** WireGuard 流量统计循环；重连时必须换一个新的，否则旧循环已随 warpUp=false 退出。 */
-    private var warpStatsJob: Job? = null
-
     /** MASQUE 的 TUN。整条 MASQUE 生命周期只有这一块，隧道重连不碰它。 */
     private var tun: ParcelFileDescriptor? = null
     /** 当前一代受保护的传输 socket。 */
     private var transport: MasqueTransport? = null
 
-    private val warpTunnel = object : Tunnel {
-        override fun getName(): String = "lumen-warp"
-
-        override fun onStateChange(newState: Tunnel.State) {
-            when (newState) {
-                // 探测阶段每次试连都会 UP，此时还不能算「已连接」，
-                // 只有 WarpConnector 验证到首包后才会把状态置为 CONNECTED。
-                Tunnel.State.UP -> if (warpUp) _state.value = ConnState.CONNECTED
-                Tunnel.State.DOWN -> {
-                    if (warpUp) {
-                        warpUp = false
-                        if (_state.value == ConnState.CONNECTED) _state.value = ConnState.IDLE
-                    }
-                }
-                else -> Unit
-            }
-        }
-    }
 
     override fun onCreate() {
         super.onCreate()
@@ -123,13 +96,6 @@ class LumenVpnService : GoBackend.VpnService() {
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(
                 NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
             )
-        }
-        // GoBackend 依赖本服务实例（其静态 future 在父类 onCreate 完成），并把 TUN 交给 wireguard-go。
-        try {
-            backend = GoBackend(applicationContext)
-        } catch (e: Exception) {
-            backendError = e.message ?: e.javaClass.simpleName
-            logs.add("ERROR", "WARPG", "WireGuard 后端加载失败：$backendError")
         }
         // 两个 Go 运行时（libwg-go 与 liblumenengine）不能共存于同一进程：
         // 谁后载入，谁就接管 SIGSEGV 处理，另一套内核一跑就崩。
@@ -142,7 +108,7 @@ class LumenVpnService : GoBackend.VpnService() {
                 override fun onAvailable(network: Network) {
                     val prev = lastNetwork
                     lastNetwork = network
-                    if (prev != null && prev != network && (masqueUp || warpUp)) {
+                    if (prev != null && prev != network && (masqueUp || wgUp)) {
                         networkChanged = true
                         logs.add("INFO", "NET", "默认网络已切换，准备重建隧道")
                     }
@@ -156,17 +122,13 @@ class LumenVpnService : GoBackend.VpnService() {
     /** 显式拆除：三条通道全关，可重复调用。 */
     fun teardown() {
         closeMasque("用户断开")
-        if (warpUp) {
-            try {
-                backend?.setState(warpTunnel, Tunnel.State.DOWN, null)
-                logs.add("INFO", "WARPG", "WireGuard 隧道已关闭")
-            } catch (e: Exception) {
-                logs.add("WARN", "WARPG", "关闭 WireGuard 失败：${e.message ?: e.javaClass.simpleName}")
-            }
-            warpUp = false
+        if (wgUp) {
+            // WireGuard 也跑在同一个 Go 引擎里，nativeStop 会把两套会话都收掉。
+            stopEngine()
+            closeTun()
+            wgUp = false
+            logs.add("INFO", "WARPG", "WireGuard 隧道已关闭")
         }
-        warpStatsJob?.cancel()
-        warpStatsJob = null
         connecting = false
         currentChannelId = null
         _hint.value = null
@@ -196,6 +158,9 @@ class LumenVpnService : GoBackend.VpnService() {
 
         /** 一次连接最多等多久（引擎内部 H3 池 + H2 池全部试一遍约 30 秒）。 */
         private const val MASQUE_DEADLINE = 45_000L
+
+        /** WireGuard 单端点等待握手的上限；超过就换下一个端点。 */
+        private const val WG_DEADLINE = 20_000L
 
         private val _state = MutableStateFlow(ConnState.IDLE)
         val state = _state.asStateFlow()
@@ -261,7 +226,7 @@ class LumenVpnService : GoBackend.VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         serviceAlive = true
-        if (masqueUp || warpUp) {
+        if (masqueUp || wgUp) {
             // 系统重启服务时通知已被清掉，必须重新挂上，否则会被判定为前台服务超时。
             promoteToForeground(notificationText())
             return START_STICKY
@@ -297,17 +262,13 @@ class LumenVpnService : GoBackend.VpnService() {
     private suspend fun connectFlow(store: SettingsStore, settings: LumenSettings) {
         settingsCache = settings
         try {
-            // 用户手动选了 WireGuard：不碰 MASQUE，也不载入 liblumenengine，
-            // 让这个进程里只有 wireguard-go 一套 Go 运行时。
+            // 用户手动选了 WireGuard：跳过 MASQUE 直接起 GUI 引擎里的 WG 会话。
             if (settings.protocolMode == Protocol.WG) {
-                logs.add("INFO", "VPN", "按设置使用 WireGuard（本进程不载入 MASQUE 引擎）")
-                val engine = backend
-                if (engine == null) {
-                    reportError("WireGuard 后端未加载（${backendError ?: "未知原因"}）")
-                    stopSelf()
-                    return
-                }
-                connectWarp(engine, store, firstAttempt = true)
+                logs.add("INFO", "VPN", "按设置只使用 WireGuard")
+                if (runWireGuard(store, settings, remember = true)) return
+                if (!serviceAlive) return
+                reportError("WireGuard 通道不可用，请检查网络或稍后重试")
+                stopSelf()
                 return
             }
 
@@ -322,11 +283,14 @@ class LumenVpnService : GoBackend.VpnService() {
             if (masqueOk) return
             if (!serviceAlive) return
 
-            // 进程里已经载入了 liblumenengine，此时再调 wireguard-go 会 SIGSEGV（两套 Go 运行时冲突），
-            // 所以不在同一次连接里硬切，改为把协议落到 WireGuard 并请用户重开应用（新进程只载 wg-go）。
-            logs.add("WARN", "VPN", "MASQUE 通道不可用；同进程不能改用 WireGuard，已把协议切到 WireGuard")
-            runCatching { store.set(Keys.protocol, Protocol.WG.key) }
-            reportError("当前网络走不通 MASQUE（H3/H2 都不通），已切换到 WireGuard；请关掉再重新打开 Lumen 后点连接")
+            // 两套 Go 运行时已经合进同一个引擎，这里可以放心在同一进程里回退 WireGuard。
+            // 先把 MASQUE 那一轮残留的引擎会话和传输收干净，再让引擎切到 wg 模式。
+            if (engineLoaded) stopEngine()
+            closeTransport()
+            logs.add("WARN", "VPN", "MASQUE 通道不可用，回退 WireGuard")
+            if (runWireGuard(store, settings, remember = false)) return
+            if (!serviceAlive) return
+            reportError("三条通道均不可用：MASQUE（H3/H2）与 WireGuard 都连不上")
             stopSelf()
         } finally {
             connecting = false
@@ -346,7 +310,7 @@ class LumenVpnService : GoBackend.VpnService() {
 
         val profileJson = ensureMasqueProfile(store, settings) ?: return false
         val prof = MasqueProfile.parse(profileJson) ?: return false
-        val pfd = ensureTun(prof) ?: return false
+        val pfd = ensureTunV4(prof.v4) ?: return false
         // 通道健康数据仍记在唯一的内置通道上：界面只有一条「WARP · 自动选路」
         currentChannelId = channelStore?.snapshot()
             ?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }?.id
@@ -430,7 +394,7 @@ class LumenVpnService : GoBackend.VpnService() {
             )
             promoteToForeground(notificationText())
 
-            val lost = monitorMasque()
+            val lost = monitorTunnel()
             masqueUp = false
             closeTransport()
             if (!serviceAlive) return true
@@ -477,37 +441,6 @@ class LumenVpnService : GoBackend.VpnService() {
         return null
     }
 
-    /** 建 MASQUE 用的 TUN。只配 IPv4：IPv6 在部分蜂窝网络里不可用，配了反而让 App 先试 IPv6 再回退。 */
-    private fun ensureTun(prof: MasqueProfile): ParcelFileDescriptor? {
-        // 系统可能已经撤掉 VPN（用户从设置里停止、或另一个 VPN 抢占），
-        // 复用失效的 pfd 会让每次重连都失败，这里先校验再复用。
-        tun?.let { old ->
-            if (old.fd >= 0) return old
-            runCatching { old.close() }
-            tun = null
-        }
-        val pfd = try {
-            val builder = Builder()
-                .setSession("Lumen")
-                .setMtu(MTU)
-                .addAddress(InetAddress.getByName(prof.v4), 32)
-                .addRoute(InetAddress.getByName("0.0.0.0"), 0)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("1.0.0.1")
-            builder.establish()
-        } catch (e: Exception) {
-            logs.add("ERROR", "MASQUE", "建立 TUN 失败：${e.message ?: e.javaClass.simpleName}")
-            null
-        }
-        if (pfd == null) {
-            reportError("无法建立本地隧道（VPN 授权可能已被撤销）")
-            return null
-        }
-        tun = pfd
-        logs.add("INFO", "MASQUE", "隧道接口已建立 · ${prof.v4}/32 · MTU $MTU")
-        return pfd
-    }
-
     /**
      * 网络指纹：蜂窝统一归成 cell（rmnet_data0/3 会随卡槽变化），Wi-Fi 归成 wifi。
      *
@@ -543,11 +476,11 @@ class LumenVpnService : GoBackend.VpnService() {
     }
 
     /** 已连接状态的守护：拉日志、刷流量、每 60 秒做一次端到端探活。 */
-    private suspend fun monitorMasque(): String {
+    private suspend fun monitorTunnel(): String {
         var probeFails = 0
         var lastProbe = SystemClock.elapsedRealtime()
         val power = getSystemService(PowerManager::class.java)
-        while (serviceAlive && masqueUp) {
+        while (serviceAlive && (masqueUp || wgUp)) {
             // 息屏时没人看界面，轮询从 700ms 放宽到 2s；探活节奏不变。
             delay(if (power?.isInteractive == true) 700L else 2000L)
             pumpEngineLogs()
@@ -575,7 +508,7 @@ class LumenVpnService : GoBackend.VpnService() {
                 }
             }
         }
-        return "服务已停止"
+        return if (serviceAlive) "通道已断开" else "服务已停止"
     }
 
     /** 把引擎侧排队的日志搬进应用日志，tag 统一成 MASQUE。 */
@@ -613,8 +546,7 @@ class LumenVpnService : GoBackend.VpnService() {
     /** 关闭 MASQUE 的全部资源。TUN 关掉后系统会收回 VPN，所以只在真正断开时调用。 */
     private fun closeMasque(reason: String) {
         val had = masqueUp || tun != null || transport != null
-        // 只有真跑过 MASQUE 才碰 GoEngine：WireGuard 模式下一旦载入 liblumenengine，
-        // 两套 Go 运行时就会互相踩信号处理，后续 wireguard-go 调用必然 SIGSEGV。
+        // nativo 引擎和 WireGuard 现在是同一份 Go 运行时，停引擎不会牵连 WG 会话。
         if (engineLoaded) stopEngine()
         closeTransport()
         runCatching { tun?.close() }
@@ -625,145 +557,179 @@ class LumenVpnService : GoBackend.VpnService() {
 
     // -------------------------------------------------------------- WireGuard
 
-    private suspend fun connectWarp(engine: GoBackend, store: SettingsStore, firstAttempt: Boolean) {
-        _hint.value = "正在回退 WARP · WireGuard…"
-        try {
-            val settings = settingsCache ?: store.settings.first()
-            val profile = WarpClient.ensureProfile(settings.warpProfile, store) { level, tag, msg ->
+    /**
+     * WireGuard 通道：注册 WARP 账号 → 按候选端点顺序起引擎会话 → 握手成功即接管流量。
+     *
+     * @param remember 手动选 WireGuard 时把成功端点记下来；作为 MASQUE 的兜底则不改设置。
+     * @return true 表示这一次成功把隧道立起来过（后续由守护循环接管）。
+     */
+    private suspend fun runWireGuard(
+        store: SettingsStore,
+        settings: LumenSettings,
+        remember: Boolean
+    ): Boolean {
+        if (!GoEngine.available) {
+            logs.add("ERROR", "WARPG", "Go 引擎未加载（当前 ABI 缺少 liblumenengine.so）")
+            return false
+        }
+        val profile = try {
+            WarpClient.ensureProfile(settings.warpProfile, store) { level, tag, msg ->
                 logs.add(level, tag, msg)
             }
+        } catch (e: Exception) {
+            logs.add("ERROR", "WARP", "WARP 账号不可用：${e.message ?: e.javaClass.simpleName}")
+            return false
+        }
 
-            val channel = channelStore?.snapshot()?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }
-                ?: throw IllegalStateException("内置 WARP 通道缺失，请重新安装应用")
-            // 内置通道里指定了具体端点就用它，否则走候选池。
-            val pinned = if (channel.host.isNotBlank()) WarpEndpoint(channel.host, channel.port) else null
-            val ladder = WarpEndpoints.ladder(profile, pinned ?: WarpEndpoints.parse(settings.warpEndpoint))
-            val cursor = settings.endpointCursor.mod(ladder.size)
-            val endpoint = ladder[cursor]
-            _hint.value = "正在连接通道 ${cursor + 1}/${ladder.size} · ${endpoint.label}"
+        val channel = channelStore?.snapshot()
+            ?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }
+        val pinned = if (channel != null && channel.host.isNotBlank()) {
+            WarpEndpoint(channel.host, channel.port)
+        } else {
+            WarpEndpoints.parse(settings.warpEndpoint)
+        }
+        val ladder = WarpEndpoints.ladder(profile, pinned)
+        var cursor = settings.endpointCursor.mod(ladder.size)
+        var failures = 0
+        var everConnected = false
 
-            val outcome = WarpConnector.connect(
-                engine = engine,
-                tunnel = warpTunnel,
-                profile = profile,
-                endpoint = endpoint,
-                onLog = { level, tag, msg -> logs.add(level, tag, msg) },
-                cancelled = { !serviceAlive }
+        while (serviceAlive) {
+            _state.value = if (everConnected) ConnState.CONNECTING else ConnState.PREPARING
+            val endpoint = ladder[cursor.mod(ladder.size)]
+            _hint.value = "正在建立 WireGuard 通道 · ${endpoint.label}"
+
+            val pfd = ensureTunV4(profile.addressV4) ?: return everConnected
+            val started = GoEngine.nativeStart(
+                pfd.fd, MTU, "wg", profile.toJson(), -1, -1, endpoint.host + ":" + endpoint.port
             )
+            if (started.isNotBlank()) {
+                logs.add("WARN", "WARPG", "引擎拒绝启动：$started")
+                closeTun()
+                failures++
+                cursor++
+                if (failures >= 3) return everConnected
+                delay(600)
+                continue
+            }
+            // wireguard-go 的握手 socket 必须由 VpnService.protect() 保护：
+            // 否则它自己的 UDP 包会被自己刚建的全流量 TUN 再吞回去，形成回环。
+            // 引擎现在只把 socket 建出来、不急着握手，等这里 protect 完再由 startWgIO 起跳。
+            protectEngineSockets()
+            val upErr = GoEngine.startWgIO()
+            if (upErr.isNotBlank()) {
+                logs.add("WARN", "WARPG", "WireGuard 启动失败：$upErr")
+                stopEngine()
+                closeTun()
+                failures++
+                cursor++
+                if (failures >= 3) return everConnected
+                delay(600)
+                continue
+            }
 
-            if (!serviceAlive) return
-            warpUp = true
-            currentChannelId = channel.id
-            channelStore?.markSuccess(channel.id, outcome.firstPacketMs)
-            // 成功的端点记为下次的首选，并把游标归零，让下一次连接仍从这个好端点开始。
-            runCatching { store.set(Keys.warpEndpoint, outcome.endpoint.label) }
-            runCatching { store.set(Keys.endpointCursor, 0) }
+            val info = awaitEngineConnect(WG_DEADLINE)
+            if (info == null) {
+                logs.add("WARN", "WARPG", "${endpoint.label} 握手失败，换下一个端点")
+                stopEngine()
+                closeTun()
+                failures++
+                cursor++
+                if (failures >= 3) return everConnected
+                delay(600)
+                continue
+            }
+
+            everConnected = true
+            failures = 0
+            wgUp = true
+            liveProtocol = "wg"
+            currentChannelId = channel?.id
+            channel?.id?.let { channelStore?.markSuccess(it, 0) }
+            if (remember) {
+                runCatching { store.set(Keys.warpEndpoint, endpoint.label) }
+                runCatching { store.set(Keys.endpointCursor, 0) }
+            }
             _hint.value = null
             _state.value = ConnState.CONNECTED
-            logs.add(
-                "INFO", "WARPG",
-                "已连接 · ${channel.name} · ${outcome.endpoint.label} · 首包 ${outcome.firstPacketMs}ms"
-            )
+            logs.add("INFO", "WARPG", "已连接 · WireGuard · ${endpoint.label} · 握手 ${info}")
             promoteToForeground(notificationText())
-            startWarpStats(engine)
-            if (firstAttempt) startHealthLoop(engine, store)
-        } catch (e: WarpConnector.Cancelled) {
-            warpUp = false
-            _hint.value = null
-            logs.add("INFO", "WARPG", "连接已被用户取消")
+
+            val reason = monitorTunnel()
+            wgUp = false
+            stopEngine()
+            closeTun()
+            if (!serviceAlive) return true
+            if (reason == NET_CHANGED) {
+                failures = 0
+                continue
+            }
+            logs.add("WARN", "WARPG", "WireGuard 断开：$reason")
+            cursor++
+        }
+        return everConnected
+    }
+
+    /** 把引擎里 wireguard 的 UDP socket 从 VPN 路由里摘出来（最多等 1.5 秒）。 */
+    private suspend fun protectEngineSockets() {
+        repeat(10) {
+            val fds = GoEngine.wgFds()
+            if (fds.isNotEmpty()) {
+                fds.forEach { fd -> runCatching { protect(fd) } }
+                return
+            }
+            delay(150)
+        }
+        logs.add("WARN", "WARPG", "没拿到 wireguard socket，握手可能被自己的 TUN 吞掉")
+    }
+
+    /** 起一条干净的 TUN（WireGuard 与 MASQUE 共用；地址从档案里取）。 */
+    private fun ensureTunV4(v4: String): ParcelFileDescriptor? {
+        tun?.let { old ->
+            if (old.fd >= 0) return old
+            runCatching { old.close() }
+            tun = null
+        }
+        val pfd = try {
+            Builder()
+                .setSession("Lumen")
+                .setMtu(MTU)
+                .addAddress(InetAddress.getByName(v4), 32)
+                .addRoute(InetAddress.getByName("0.0.0.0"), 0)
+                .addDnsServer("1.1.1.1")
+                .addDnsServer("1.0.0.1")
+                .establish()
         } catch (e: Exception) {
-            warpUp = false
-            _hint.value = null
-            // 交棒给下一个候选端点：下次连接（自动重试或用户再点）就不会卡在同一个坏端点上。
-            runCatching { store.set(Keys.endpointCursor, (settingsCache?.endpointCursor ?: 0) + 1) }
-            if (!serviceAlive) return
-            reportError("三条通道均不可用：${e.message ?: e.javaClass.simpleName}")
-            runCatching { engine.setState(warpTunnel, Tunnel.State.DOWN, null) }
-            stopSelf()
+            logs.add("ERROR", "VPN", "建立 TUN 失败：${e.message ?: e.javaClass.simpleName}")
+            null
         }
+        if (pfd == null) {
+            reportError("无法建立本地隧道（VPN 授权可能已被撤销）")
+            return null
+        }
+        tun = pfd
+        logs.add("INFO", "VPN", "隧道接口已建立 · $v4/32 · MTU $MTU")
+        return pfd
     }
 
-    /**
-     * WireGuard 的上下行字节由 wireguard-go 统计。
-     *
-     * 这个循环以 warpUp 为存活条件，换网重连时 warpUp 会短暂为 false 导致它退出，
-     * 所以每次连成功都重新拉一个；旧的还活着就复用，避免多条循环重复写同一个 StateFlow。
-     */
-    private fun startWarpStats(engine: GoBackend) {
-        if (warpStatsJob?.isActive == true) return
-        warpStatsJob = scope.launch {
-            while (serviceAlive && warpUp) {
-                val stats = try {
-                    engine.getStatistics(warpTunnel)
-                } catch (_: Exception) {
-                    null
-                }
-                if (stats != null) {
-                    _tunnelTraffic.value = TunnelTraffic(stats.totalTx(), stats.totalRx())
-                }
-                delay(700)
-            }
-        }
+    private fun closeTun() {
+        runCatching { tun?.close() }
+        tun = null
     }
 
-    /**
-     * 运行中探活：每 60 秒一次 204，连续两次失败就重新选端点。
-     * 整个连接周期最多自动切换两次，避免网络真断时反复重连耗电。
-     */
-    private fun startHealthLoop(engine: GoBackend, store: SettingsStore) {
-        scope.launch {
-            var fails = 0
-            var switches = 0
-            var lastProbe = SystemClock.elapsedRealtime()
-            while (serviceAlive && warpUp) {
-                // 1 秒一跳：既用于网络切换的即时响应，也用来刷新通知栏速率。
-                delay(1_000)
-                if (!serviceAlive || !warpUp) break
-
-                val stats = runCatching { engine.getStatistics(warpTunnel) }.getOrNull()
-                if (stats != null) notifyTraffic(stats.totalTx(), stats.totalRx())
-
-                if (networkChanged) {
-                    networkChanged = false
-                    logs.add("INFO", "NET", "网络已切换，正在重建 WireGuard 通道")
-                    _hint.value = "网络已切换，正在重建通道…"
-                    _state.value = ConnState.CONNECTING
-                    warpUp = false
-                    connectWarp(engine, store, firstAttempt = false)
-                    lastProbe = SystemClock.elapsedRealtime()
-                    continue
-                }
-                if (SystemClock.elapsedRealtime() - lastProbe < 60_000) continue
-                lastProbe = SystemClock.elapsedRealtime()
-
-                val code = NetworkProbe.httpsStatus(HEALTH_PROBE, 4_000)
-                if (code == 204 || code == 200) {
-                    fails = 0
-                    currentChannelId?.let { channelStore?.markAlive(it) }
-                    continue
-                }
-
-                fails++
-                currentChannelId?.let { channelStore?.markFailure(it) }
-                logs.add("WARN", "HEALTH", "探活失败 $fails/2（HTTP $code）")
-                if (fails < 2) continue
-
-                if (switches >= 2) {
-                    logs.add("WARN", "HEALTH", "已自动切换 $switches 次仍未恢复，停止重连并保留当前状态")
-                    break
-                }
-                switches++
-                fails = 0
-                logs.add("WARN", "HEALTH", "连续 2 次探活失败，重新选择端点")
-                _hint.value = "网络异常，正在重新选择通道…"
-                _state.value = ConnState.CONNECTING
-                // 保持 TUN 不降：一降系统就会收走整个服务，重连也就没机会了。
-                // warpUp 先清零，等新端点真跑出首包再置回，避免界面提前显示「已连接」。
-                warpUp = false
-                connectWarp(engine, store, firstAttempt = false)
-                _hint.value = null
+    /** 轮询引擎状态直到 connected / failed，返回引擎给的 protocol+endpoint 描述。 */
+    private suspend fun awaitEngineConnect(deadlineMs: Long): String? {
+        val start = SystemClock.elapsedRealtime()
+        while (serviceAlive && SystemClock.elapsedRealtime() - start < deadlineMs) {
+            pumpEngineLogs()
+            val st = GoEngine.state()
+            if (st.connected && st.info.isNotBlank()) return st.info
+            if (st.failed || st.stopped) {
+                logs.add("WARN", "ENGINE", "引擎报错：${st.info}")
+                return null
             }
+            delay(300)
         }
+        return null
     }
 
     // --------------------------------------------------------------- 基础设施
@@ -776,7 +742,7 @@ class LumenVpnService : GoBackend.VpnService() {
                 append(" · ↑").append(formatBytes(t.upBytes)).append(" ↓").append(formatBytes(t.downBytes))
             }
         }
-        warpUp -> buildString {
+        wgUp -> buildString {
             append("WARP · WireGuard · 全流量")
             val t = _tunnelTraffic.value
             if (t.upBytes + t.downBytes > 0) {
@@ -791,7 +757,7 @@ class LumenVpnService : GoBackend.VpnService() {
      * 3 秒节流：隧道每秒都在变，但没人需要每秒闪一次通知栏。
      */
     private fun notifyTraffic(up: Long, down: Long) {
-        if (!masqueUp && !warpUp) return
+        if (!masqueUp && !wgUp) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastNotifyAt < 3_000) return
         lastNotifyAt = now

@@ -3,8 +3,6 @@ package com.lumen.network.core
 import com.lumen.network.data.Keys
 import com.lumen.network.data.SettingsStore
 import com.lumen.network.data.WarpProfile
-import com.wireguard.config.Config
-import com.wireguard.crypto.KeyPair
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -13,8 +11,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Cloudflare WARP 客户端：注册免费账号 → 拿到 WireGuard 配置 → 交给
- * wireguard-go（[com.wireguard.android.backend.GoBackend]）建立全流量隧道。
+ * Cloudflare WARP 客户端：注册免费账号 → 拿到 WireGuard 密钥与地址 → 交给
+ * 内置 Go 引擎（wireguard-go 已编进 liblumenengine）建立全流量隧道。
  *
  * 这是"装上就能访问境外站点"的关键：不依赖用户自备服务器。
  * 注册接口与 WARP 端点均使用 Cloudflare 官方公开接口，账号为免费类型。
@@ -39,9 +37,11 @@ object WarpClient {
     }
 
     fun register(log: (String, String, String) -> Unit = { _, _, _ -> }): WarpProfile {
-        val pair = KeyPair()
+        // 密钥对由 Go 引擎生成（X25519）：wireguard-android 的 KeyPair 随 libwg-go 一起删掉了，
+        // 而 Android 自带的 JCE 在 API 33 之前没有 X25519。
+        val pair = GoEngine.keyPair() ?: throw IllegalStateException("无法生成 WireGuard 密钥对")
         val body = JSONObject()
-            .put("key", pair.publicKey.toBase64())
+            .put("key", pair.second)
             .put("install_id", "")
             .put("fcm_token", "")
             .put("tos", "2023-01-01T00:00:00.000+00:00")
@@ -83,7 +83,7 @@ object WarpClient {
         val profile = WarpProfile(
             id = id,
             token = token,
-            privateKey = pair.privateKey.toBase64(),
+            privateKey = pair.first,
             addressV4 = v4,
             addressV6 = v6,
             peerPublicKey = peerKey,
@@ -92,11 +92,6 @@ object WarpClient {
         log("INFO", "WARP", "账号就绪 · 地址 $v4 · 端点 $endpoint")
         return profile
     }
-
-    
-    /** 用指定端点生成配置：同一份账号可以逐个端点试连，协议参数完全一致。 */
-    fun toConfig(profile: WarpProfile, endpoint: WarpEndpoint): Config =
-        BufferedReader(profile.toWgQuick(endpoint.toWgQuickString()).reader()).use { Config.parse(it) }
 
     /** 不同客户端/版本返回的 addresses 可能是数组，也可能是字符串，两种都接受。 */
     private fun firstAddress(obj: JSONObject, key: String): String {

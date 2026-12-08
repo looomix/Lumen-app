@@ -106,7 +106,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             ProtocolPicker(s.protocolMode) { scope.launch { vm.applyProtocol(it.key) } }
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                "自动：H3 与 H2 同时拨，先出首包者胜。手动选某条时只拨那一条；若 MASQUE 全部不通，会切到 WireGuard 并提示重开应用（两套 Go 运行时不能同进程）。",
+                                "自动：H3 与 H2 同时拨，先出首包者胜；两条都失败会在同一进程里直接换成 WireGuard，不需要重开应用。手动选某条时只拨那一条。",
                                 color = c.textSub, fontSize = 11.sp
                             )
                         }

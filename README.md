@@ -171,7 +171,14 @@ R8 对四类东西开了 keep：`GoEngine`（JNI 符号名与类名绑定）、`
 - **WireGuard 通道在国内蜂窝网络基本不可用**，保留它是为了 Wi-Fi 和境外网络环境。
 - 不支持分应用代理、分流规则、自定义 DNS —— 这些在 WARP 全流量模型里没有落点，与其放一个不生效的开关，不如不放。
 
-'## 更新日志
+## 更新日志
+
+### 1.4.7
+- 三种隧道统一进同一份 Go 引擎：wireguard-go 编进 `liblumenengine.so`，App 里不再有第二套 Go 运行时，选 WireGuard 不再闪退。
+- 「自动」现在是真的三级回退：H3/H2 竞速都失败后，同一进程里直接切到 WireGuard，不再提示重开应用；三条通道各自失败重试 3 次。
+- WireGuard 握手 socket 交给 `VpnService.protect()` 保护，修掉握手包被自己 TUN 吞回去的回环（之前 `tx_bytes` 会瞬间涨到几千万、`rx` 只有几十字节）。
+- WireGuard 流量统计接进首页/通知栏的上下行速率；连接协议下拉切换即时生效，无需杀进程。
+- 真机实测：下拉选 WireGuard → `162.159.192.1:2408` 0.5s 握手，Chrome 打开 Google 与 YouTube 正常；下拉切回 MASQUE H2 → 断开重连 1.6s 首包。
 
 ### 1.4.6
 - 设置页新增「连接协议」下拉：自动（H3 / H2 竞速）/ MASQUE · HTTP/3 / MASQUE · HTTP/2 / WireGuard 四项，选哪条就只拨哪条；已连接时切换会自动重连。
