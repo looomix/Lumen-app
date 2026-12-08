@@ -49,6 +49,9 @@ data class AppLog(
     val message: String
 )
 
+/** 已安装应用条目，供分应用代理选择器使用。 */
+data class AppEntry(val packageName: String, val label: String)
+
 /**
  * 应用设置。WARP 全流量模式下可调的只有主题与开机自连：
  * 路由范围、DNS、MTU、分应用控制在单一数据面里没有第二种选择，代码里直接按最优值写死，
@@ -67,9 +70,22 @@ data class LumenSettings(
     /** 按网络指纹记的上次成功入口，见 [SettingsStore.rememberMasqueHost]。 */
     val masqueLastGoodByNet: Map<String, String> = emptyMap(),
     /** 用户在设置页选的连接协议（默认自动竞速）。 */
-    val protocol: String = Protocol.AUTO.key
+    val protocol: String = Protocol.AUTO.key,
+    /** 分应用代理模式：off / include（只代理选中）/ exclude（代理除选中外）。 */
+    val splitMode: String = "off",
+    val splitApps: List<String> = emptyList(),
+    /** 隧道内 DNS：1.1.1.1,1.0.0.1 / 8.8.8.8,8.8.4.4 / 223.5.5.5,223.6.6.6。 */
+    val dnsServer: String = "1.1.1.1,1.0.0.1",
+    /** 上次探测到的安全 MTU（1280 起步）。 */
+    val masqueMtu: Int = 1280,
+    /** 按网络指纹缓存的入口测速结果（JSON 字符串）。 */
+    val masqueRankByNet: Map<String, String> = emptyMap(),
+    /** 连接前是否做入口测速。 */
+    val probeBeforeConnect: Boolean = true
 ) {
     val protocolMode: Protocol get() = Protocol.from(protocol)
+    fun dnsServers(): List<String> =
+        dnsServer.split(',', ' ').map { it.trim() }.filter { it.isNotBlank() }
 }
 
 /** Cloudflare WARP 账号配置（注册接口返回），用于生成 WireGuard 配置。 */

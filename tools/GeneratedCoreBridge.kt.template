@@ -1,0 +1,30 @@
+package com.lumen.network.core.engine
+
+/**
+ * 把代理内核的 AAR 入口映射成 [CoreBridge]。
+ *
+ * 用法：接入 mihomo.aar 后，把本文件从 .template 改名为 .kt（去掉末尾的 .template），
+ * 并按 AAR 实际暴露的方法名补全 start/stop/isRunning/version。
+ *
+ * 注意：本文件不参与当前构建，CoreManager 通过反射查找 `GeneratedCoreBridge`，
+ * 找不到就认为「未接入内核」，应用其余功能不受影响。
+ */
+class GeneratedCoreBridge : CoreBridge {
+
+    @Volatile private var port = 0
+
+    override fun start(configPath: String, homeDir: String): Int {
+        // 依 AAR 而定，常见写法：
+        // Mihomo.start(configPath, homeDir)
+        // Mihomo.startWithConfig(configPath, homeDir, bridge = null)
+        throw UnsupportedOperationException("请按 mihomo AAR 的入口补全本方法")
+    }
+
+    override fun stop() {
+        // Mihomo.stop()
+    }
+
+    override fun isRunning(): Boolean = port > 0
+
+    override fun version(): String = "mihomo (版本待填)"
+}

@@ -50,8 +50,35 @@ object GoEngine {
         profileJson: String,
         udpFd: Int,
         tcpFd: Int,
-        overrideHost: String
+        overrideHost: String,
+        rank: String
     ): String
+
+    /**
+     * 连接前入口测速：返回 {"mtu":1360,"rank":"h3|ip|port|ms\n...","results":[...]}。
+     * 失败返回 "ERR: …"。会做 QUIC/TLS 握手，必须在 IO 线程调用。
+     */
+    external fun nativeProbe(profileJson: String, udpFd: Int, budgetMs: Int): String
+
+    /** 立即换下一个入口（不重开 VpnService、不换 TUN）。空串表示成功。 */
+    external fun nativeRotate(): String
+
+    fun rotate(): String = try {
+        nativeRotate()
+    } catch (e: Throwable) {
+        "ERR: " + (e.message ?: e.javaClass.simpleName)
+    }
+
+    /** 解析 nativeProbe 的返回；失败返回 null。 */
+    fun probe(profileJson: String, udpFd: Int, budgetMs: Int = 3000): JSONObject? {
+        val raw = try {
+            nativeProbe(profileJson, udpFd, budgetMs)
+        } catch (_: Throwable) {
+            return null
+        }
+        if (raw.isBlank() || raw.startsWith("ERR:")) return null
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
 
     external fun nativeStop()
 

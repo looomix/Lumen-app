@@ -13,8 +13,8 @@ android {
         applicationId = "com.lumen.network"
         minSdk = 24
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.4.7"
+        versionCode = 22
+        versionName = "1.5.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -104,3 +104,4 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
+

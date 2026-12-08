@@ -1,5 +1,6 @@
 package com.lumen.network.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,6 +50,8 @@ fun HomeScreen(vm: MainViewModel) {
     val channels by vm.channels.collectAsStateWithLifecycle()
     val lastError by com.lumen.network.core.LumenVpnService.lastError.collectAsStateWithLifecycle()
     val hint by vm.hint.collectAsStateWithLifecycle()
+    val endpoint by vm.liveEndpoint.collectAsStateWithLifecycle()
+    val mtu by vm.liveMtu.collectAsStateWithLifecycle()
 
     val connected = state == ConnState.CONNECTED
     val activeChannel = channels.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }
@@ -151,12 +154,28 @@ fun HomeScreen(vm: MainViewModel) {
         Spacer(Modifier.height(18.dp))
         GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Column(Modifier.padding(18.dp)) {
-                SectionTitle("连接详情")
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SectionTitle("连接详情")
+                    if (connected) {
+                        Text(
+                            "换入口 ↻",
+                            color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable { vm.rotateEndpoint() }
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
-                DetailRow("通道入口", s.masqueLastGood.ifBlank { s.warpEndpoint }.ifBlank { "自动选择（最优延迟）" })
+                DetailRow(
+                    "通道入口",
+                    endpoint.ifBlank { s.masqueLastGood.ifBlank { s.warpEndpoint }.ifBlank { "自动选择（最优延迟）" } }
+                )
                 DetailRow("数据面", "WARP · MASQUE H3/H2 → WireGuard 兜底")
-                DetailRow("DNS", "由 WARP 托管")
-                DetailRow("MTU", "1280 · 固定")
+                DetailRow("DNS", s.dnsServer.ifBlank { "由 WARP 托管" })
+                DetailRow("MTU", "$mtu · 自动探测")
             }
         }
     }

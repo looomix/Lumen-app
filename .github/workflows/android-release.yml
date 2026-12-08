@@ -10,6 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Windows 上提交的仓库常常丢掉 gradlew 的可执行位，直接 ./gradlew 会
+      # Permission denied（exit 126）。这里显式补一次，别依赖 git 文件模式。
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

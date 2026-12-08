@@ -153,8 +153,11 @@ class LumenVpnService : VpnService() {
         /** 通道因为换网而中断（不是故障），调用方不应计入失败次数。 */
         private const val NET_CHANGED = "默认网络已切换"
 
-        /** 隧道 MTU：1280 是 WARP / MASQUE 的常用安全值，IPv6 场景也不会分片。 */
-        private const val MTU = 1280
+        /** 隧道 MTU 安全下限：1280 是 WARP / MASQUE 的保守值，IPv6 场景也不会分片。 */
+        private const val DEFAULT_MTU = 1280
+
+        /** 探测得到的 MTU 上限：再大就会在部分蜂窝网络被分片。 */
+        private const val MAX_MTU = 1360
 
         /** 一次连接最多等多久（引擎内部 H3 池 + H2 池全部试一遍约 30 秒）。 */
         private const val MASQUE_DEADLINE = 45_000L
@@ -174,6 +177,21 @@ class LumenVpnService : VpnService() {
 
         private val _tunnelTraffic = MutableStateFlow(TunnelTraffic())
         val tunnelTraffic = _tunnelTraffic.asStateFlow()
+
+        /** 当前入口（"h3 162.159.199.2:8095"），供首页展示与「换入口」。 */
+        private val _liveEndpoint = MutableStateFlow("")
+        val liveEndpoint = _liveEndpoint.asStateFlow()
+
+        /** 当前 MTU，供首页展示。 */
+        private val _liveMtu = MutableStateFlow(DEFAULT_MTU)
+        val liveMtu = _liveMtu.asStateFlow()
+
+        /** 立即换下一个入口：不重开服务，只让引擎重拨。 */
+        fun rotate(): String {
+            if (instance == null) return "服务未运行"
+            logs.add("INFO", "MASQUE", "手动切换出口入口")
+            return GoEngine.rotate()
+        }
 
         val logs = LogRepository()
 
@@ -310,7 +328,6 @@ class LumenVpnService : VpnService() {
 
         val profileJson = ensureMasqueProfile(store, settings) ?: return false
         val prof = MasqueProfile.parse(profileJson) ?: return false
-        val pfd = ensureTunV4(prof.v4) ?: return false
         // 通道健康数据仍记在唯一的内置通道上：界面只有一条「WARP · 自动选路」
         currentChannelId = channelStore?.snapshot()
             ?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }?.id
@@ -324,19 +341,22 @@ class LumenVpnService : VpnService() {
         // 每个网络记各自己的入口：蜂窝能走的 IP 在有些 Wi-Fi 上会被 reset，
         // 全局只记一个会让换网后的第一次拨号白等一轮超时。
         var lastGood = settings.masqueLastGoodByNet[netKey] ?: settings.masqueLastGood
+        var mtu = settings.masqueMtu.coerceIn(DEFAULT_MTU, MAX_MTU)
+        var rank = cachedRank(settings, netKey)
         var failures = 0
         var everConnected = false
 
         while (serviceAlive) {
             _state.value = if (everConnected) ConnState.CONNECTING else ConnState.PREPARING
             _hint.value = when (mode) {
-                Protocol.H3.key -> "正在建立 MASQUE 通道（HTTP/3 · UDP 443）…"
-                Protocol.H2.key -> "正在建立 MASQUE 通道（HTTP/2 · TCP 443）…"
+                Protocol.H3.key -> "正在建立 MASQUE 通道（HTTP/3 · UDP）…"
+                Protocol.H2.key -> "正在建立 MASQUE 通道（HTTP/2 · TCP）…"
                 else -> "正在建立 MASQUE 通道（H3 / H2 竞速）…"
             }
 
             val tr = try {
                 // 已知走 h3 的网络不必再花时间拨 TCP；只有可能用到 H2 时才准备它。
+                // 注意：TCP socket 只 protect、不预连，入口由引擎决定。
                 MasqueTransport.open(this, wantTcp = wantTcp)
             } catch (e: Exception) {
                 logs.add("WARN", "MASQUE", "传输 socket 准备失败：${e.message ?: e.javaClass.simpleName}")
@@ -352,13 +372,38 @@ class LumenVpnService : VpnService() {
             transport?.close()
             transport = tr
 
+            // 连接前测速：同一个受保护的 UDP socket，顺序探 4–8 个入口，
+            // 同时顺便量出这条路径能承载的 MTU。有缓存且未过期就跳过。
+            if (settings.probeBeforeConnect && mode != Protocol.H2.key && rank.isBlank() && tr.udpFd > 0) {
+                _hint.value = "正在测速选择最优入口…"
+                val probe = withContext(Dispatchers.IO) { GoEngine.probe(profileJson, tr.udpFd, 3000) }
+                if (probe != null) {
+                    val pm = probe.optInt("mtu", 0)
+                    if (pm in DEFAULT_MTU..MAX_MTU) mtu = pm
+                    val pr = probe.optString("rank")
+                    if (pr.isNotBlank()) rank = pr
+                    runCatching { store.set(Keys.masqueMtu, mtu) }
+                    runCatching { store.rememberMasqueRank(netKey, probe.toString()) }
+                    logs.add("INFO", "MASQUE", "入口测速完成 · MTU $mtu · ${probe.optJSONArray("results")?.length() ?: 0} 个候选")
+                }
+            }
+
+            val pfd = ensureTunV4(prof.v4, mtu, settings)
+            if (pfd == null) {
+                closeTransport()
+                return everConnected
+            }
+            _liveMtu.value = mtu
+
             val started = SystemClock.elapsedRealtime()
             val err = withContext(Dispatchers.IO) {
-                GoEngine.nativeStart(pfd.fd, MTU, mode, profileJson, tr.udpFd, tr.tcpFd, lastGood)
+                GoEngine.nativeStart(pfd.fd, mtu, mode, profileJson, tr.udpFd, tr.tcpFd, lastGood, rank)
             }
             if (err.isNotBlank()) {
                 logs.add("WARN", "MASQUE", "引擎启动失败：$err")
                 closeTransport()
+                // MTU 过大是最常见的启动失败原因：退回 1280 再试一轮。
+                if (mtu > DEFAULT_MTU) mtu = DEFAULT_MTU
                 failures++
                 if (failures >= 3) return everConnected
                 delay(500)
@@ -368,6 +413,7 @@ class LumenVpnService : VpnService() {
             val info = awaitMasqueConnect()
             if (info == null) {
                 closeTransport()
+                if (mtu > DEFAULT_MTU) mtu = DEFAULT_MTU
                 failures++
                 if (failures >= 3) return everConnected
                 delay(600)
@@ -386,11 +432,12 @@ class LumenVpnService : VpnService() {
             currentChannelId?.let { channelStore?.markSuccess(it, (SystemClock.elapsedRealtime() - started).toInt()) }
             masqueUp = true
             liveProtocol = protocol
+            _liveEndpoint.value = info
             _hint.value = null
             _state.value = ConnState.CONNECTED
             logs.add(
                 "INFO", "MASQUE",
-                "已连接 · $protocol $host · 首包 ${SystemClock.elapsedRealtime() - started}ms"
+                "已连接 · $protocol $host · MTU $mtu · 首包 ${SystemClock.elapsedRealtime() - started}ms"
             )
             promoteToForeground(notificationText())
 
@@ -439,6 +486,24 @@ class LumenVpnService : VpnService() {
             if (attempt == 0) delay(1_200)
         }
         return null
+    }
+
+    /**
+     * 取这个网络下缓存的入口排序。
+     *
+     * 测速只在「首次连接 / 换网 / 缓存为空」时做：每次都扫一遍会把首连拖慢 2–3 秒，
+     * 而同一网络 10 分钟内入口排序基本不变。缓存值里带 probed_at，过期就重测。
+     */
+    private fun cachedRank(settings: LumenSettings, netKey: String): String {
+        val raw = settings.masqueRankByNet[netKey] ?: return ""
+        return try {
+            val o = org.json.JSONObject(raw)
+            val at = o.optLong("probed_at", 0)
+            if (at > 0 && System.currentTimeMillis() - at * 1000 > 10 * 60 * 1000) return ""
+            o.optString("rank")
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     /**
@@ -552,6 +617,7 @@ class LumenVpnService : VpnService() {
         runCatching { tun?.close() }
         tun = null
         masqueUp = false
+        _liveEndpoint.value = ""
         if (had) logs.add("INFO", "MASQUE", "MASQUE 隧道已关闭（$reason）")
     }
 
@@ -598,9 +664,9 @@ class LumenVpnService : VpnService() {
             val endpoint = ladder[cursor.mod(ladder.size)]
             _hint.value = "正在建立 WireGuard 通道 · ${endpoint.label}"
 
-            val pfd = ensureTunV4(profile.addressV4) ?: return everConnected
+            val pfd = ensureTunV4(profile.addressV4, DEFAULT_MTU, settings) ?: return everConnected
             val started = GoEngine.nativeStart(
-                pfd.fd, MTU, "wg", profile.toJson(), -1, -1, endpoint.host + ":" + endpoint.port
+                pfd.fd, DEFAULT_MTU, "wg", profile.toJson(), -1, -1, endpoint.host + ":" + endpoint.port, ""
             )
             if (started.isNotBlank()) {
                 logs.add("WARN", "WARPG", "引擎拒绝启动：$started")
@@ -683,21 +749,43 @@ class LumenVpnService : VpnService() {
     }
 
     /** 起一条干净的 TUN（WireGuard 与 MASQUE 共用；地址从档案里取）。 */
-    private fun ensureTunV4(v4: String): ParcelFileDescriptor? {
+    private fun ensureTunV4(v4: String, mtu: Int, settings: LumenSettings): ParcelFileDescriptor? {
         tun?.let { old ->
             if (old.fd >= 0) return old
             runCatching { old.close() }
             tun = null
         }
         val pfd = try {
-            Builder()
+            val builder = Builder()
                 .setSession("Lumen")
-                .setMtu(MTU)
+                .setMtu(mtu)
                 .addAddress(InetAddress.getByName(v4), 32)
                 .addRoute(InetAddress.getByName("0.0.0.0"), 0)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("1.0.0.1")
-                .establish()
+
+            // DNS：默认走 Cloudflare，也可以换成 Google / AliDNS。
+            // 这些查询在隧道里是明文 UDP，由 WARP 出口转发。
+            settings.dnsServers().forEach { runCatching { builder.addDnsServer(it) } }
+
+            // 分应用代理：include = 只让选中的应用走隧道；exclude = 选中的应用直连。
+            // 自己永远要放进 include 名单里，否则服务自己的控制流量会被 TUN 绕进去。
+            val apps = settings.splitApps.filter { it.isNotBlank() }
+            when (settings.splitMode) {
+                "include" -> {
+                    if (apps.isEmpty()) {
+                        logs.add("WARN", "VPN", "分应用代理选中列表为空，按全流量处理")
+                    } else {
+                        apps.forEach { pkg -> runCatching { builder.addAllowedApplication(pkg) } }
+                    }
+                }
+                "exclude" -> {
+                    runCatching { builder.addDisallowedApplication(packageName) }
+                    apps.forEach { pkg ->
+                        if (pkg != packageName) runCatching { builder.addDisallowedApplication(pkg) }
+                    }
+                }
+            }
+
+            builder.establish()
         } catch (e: Exception) {
             logs.add("ERROR", "VPN", "建立 TUN 失败：${e.message ?: e.javaClass.simpleName}")
             null
@@ -707,7 +795,10 @@ class LumenVpnService : VpnService() {
             return null
         }
         tun = pfd
-        logs.add("INFO", "VPN", "隧道接口已建立 · $v4/32 · MTU $MTU")
+        logs.add(
+            "INFO", "VPN",
+            "隧道接口已建立 · $v4/32 · MTU $mtu · DNS ${settings.dnsServer} · 分应用 ${settings.splitMode}"
+        )
         return pfd
     }
 

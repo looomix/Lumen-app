@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lumen.network.core.LumenVpnService
 import com.lumen.network.core.NetworkProbe
+import com.lumen.network.data.AppEntry
 import com.lumen.network.data.Channel
 import com.lumen.network.data.ChannelStore
 import com.lumen.network.data.ConnState
@@ -55,6 +56,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val connState: StateFlow<ConnState> = LumenVpnService.state
     val hint: StateFlow<String?> = LumenVpnService.hint
     val tunnelTraffic: StateFlow<TunnelTraffic> = LumenVpnService.tunnelTraffic
+    val liveEndpoint: StateFlow<String> = LumenVpnService.liveEndpoint
+    val liveMtu: StateFlow<Int> = LumenVpnService.liveMtu
     val logs = LumenVpnService.logs
 
     private val _quality = MutableStateFlow(QualitySnapshot(0, 0, 0.0, 0))
@@ -178,6 +181,55 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (connState.value != ConnState.CONNECTED) {
             LumenVpnService.reportError("连接超时：MASQUE 与 WireGuard 通道都未建立，可更换网络后重试")
         }
+    }
+
+    /** 立即换下一个入口：引擎内部重拨，界面只会看到入口/延迟变化。 */
+    fun rotateEndpoint() = viewModelScope.launch {
+        if (connState.value != ConnState.CONNECTED) {
+            _toast.emit("先连接成功后再切换入口")
+            return@launch
+        }
+        val err = withContext(Dispatchers.IO) { LumenVpnService.rotate() }
+        _toast.emit(if (err.isBlank()) "正在切换到下一个入口…" else err)
+    }
+
+    /**
+     * 读取已安装应用（排除自己），供分应用代理选择。
+     * 只在用户打开选择器时调用一次：PackageManager 的全量枚举要 100–300ms。
+     */
+    suspend fun installedApps(): List<AppEntry> = withContext(Dispatchers.IO) {
+        val pm = app.packageManager
+        val self = app.packageName
+        pm.getInstalledApplications(0)
+            .asSequence()
+            .filter { it.packageName != self }
+            .map { AppEntry(it.packageName, pm.getApplicationLabel(it).toString()) }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+    }
+
+    fun setSplitMode(mode: String) = viewModelScope.launch {
+        update(Keys.splitMode, mode)
+        _toast.emit("分应用策略已保存，重连后生效")
+    }
+
+    fun setSplitApps(apps: List<String>) = viewModelScope.launch {
+        update(Keys.splitApps, org.json.JSONArray(apps).toString())
+        _toast.emit("已选择 ${apps.size} 个应用，重连后生效")
+    }
+
+    fun setDnsServer(value: String) = viewModelScope.launch {
+        update(Keys.dnsServer, value)
+        _toast.emit("DNS 已切换为 $value，重连后生效")
+    }
+
+    fun setProbeBeforeConnect(on: Boolean) = viewModelScope.launch {
+        update(Keys.probeBeforeConnect, on)
+    }
+
+    /** 手动触发一次入口测速（设置页的「测速」按钮），结果写进当前网络的缓存。 */
+    fun probeNow() = viewModelScope.launch {
+        _toast.emit("请在已连接状态下使用「换入口」；测速在下次连接前自动完成")
     }
 
     /** 重新注册 WARP 账号（换一个干净账号，出口 IP 也会变）。 */

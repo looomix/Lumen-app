@@ -12,8 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -31,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lumen.network.data.AppEntry
 import com.lumen.network.data.Keys
 import com.lumen.network.data.Protocol
 import com.lumen.network.data.ThemeMode
@@ -57,6 +62,7 @@ fun SettingsScreen(vm: MainViewModel) {
     val scope = rememberCoroutineScope()
     val updateTag by vm.updateTag.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var showPicker by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -89,7 +95,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             )
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                "固定策略：全流量进入隧道，DNS 由 WARP 托管，MTU 1280。没有其它选项，也就没有调错的可能。",
+                                "出口入口按实测延迟排序，DNS 与分应用在下方「出口与分流」里调整。",
                                 color = c.textSub, fontSize = 11.sp
                             )
                         }
@@ -109,6 +115,56 @@ fun SettingsScreen(vm: MainViewModel) {
                                 "自动：H3 与 H2 同时拨，先出首包者胜；两条都失败会在同一进程里直接换成 WireGuard，不需要重开应用。手动选某条时只拨那一条。",
                                 color = c.textSub, fontSize = 11.sp
                             )
+                        }
+                    }
+                }
+                item {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(18.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("出口与分流", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text("重连后生效", color = c.textSub, fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            SwitchRow(
+                                title = "连接前测速",
+                                subtitle = "先探 4–8 个入口，按真实握手延迟排序，再决定从哪个入口拨",
+                                checked = s.probeBeforeConnect,
+                                onCheckedChange = { scope.launch { vm.setProbeBeforeConnect(it) } }
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text("DNS", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.height(6.dp))
+                            Dropdown(
+                                current = s.dnsServer,
+                                options = DNS_OPTIONS,
+                                onPick = { scope.launch { vm.setDnsServer(it) } }
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text("分应用代理", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.height(6.dp))
+                            Dropdown(
+                                current = s.splitMode,
+                                options = SPLIT_OPTIONS,
+                                onPick = { scope.launch { vm.setSplitMode(it) } }
+                            )
+                            if (s.splitMode != "off") {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        "已选择 ${s.splitApps.size} 个应用",
+                                        color = c.textSub, fontSize = 12.sp
+                                    )
+                                    Text(
+                                        "选择应用 ›",
+                                        color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.clickable { showPicker = true }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -175,7 +231,126 @@ fun SettingsScreen(vm: MainViewModel) {
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }
+        if (showPicker) {
+            SplitAppPicker(
+                current = s.splitApps,
+                load = { vm.installedApps() },
+                onDismiss = { showPicker = false },
+                onConfirm = {
+                    showPicker = false
+                    scope.launch { vm.setSplitApps(it) }
+                }
+            )
+        }
     }
+}
+
+private val DNS_OPTIONS = listOf(
+    "1.1.1.1,1.0.0.1" to "Cloudflare · 1.1.1.1",
+    "8.8.8.8,8.8.4.4" to "Google · 8.8.8.8",
+    "223.5.5.5,223.6.6.6" to "阿里 · 223.5.5.5"
+)
+
+private val SPLIT_OPTIONS = listOf(
+    "off" to "全流量（所有应用走隧道）",
+    "include" to "仅选中的应用走隧道",
+    "exclude" to "选中的应用直连，其余走隧道"
+)
+
+@Composable
+private fun Dropdown(current: String, options: List<Pair<String, String>>, onPick: (String) -> Unit) {
+    val c = LocalLumenColors.current
+    var expanded by remember { mutableStateOf(false) }
+    val label = options.firstOrNull { it.first == current }?.second ?: current
+    Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(c.surfaceStrong)
+                .border(1.dp, c.border, RoundedCornerShape(14.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("⌄", color = c.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.background(c.surface)) {
+            options.forEach { (key, text) ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text,
+                            color = if (key == current) c.primary else c.text,
+                            fontSize = 13.sp,
+                            fontWeight = if (key == current) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onPick(key)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitAppPicker(
+    current: List<String>,
+    load: suspend () -> List<AppEntry>,
+    onDismiss: () -> Unit,
+    onConfirm: (List<String>) -> Unit
+) {
+    val c = LocalLumenColors.current
+    val selected = remember { mutableStateOf(current.toSet()) }
+    var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        apps = load()
+        loading = false
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Text(
+                "完成（${selected.value.size}）",
+                color = c.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable { onConfirm(selected.value.toList()) }
+            )
+        },
+        dismissButton = {
+            Text("取消", color = c.textSub, fontSize = 13.sp, modifier = Modifier.clickable { onDismiss() })
+        },
+        title = { Text("选择应用", color = c.text, fontSize = 15.sp) },
+        text = {
+            if (loading) {
+                Text("正在读取已安装应用…", color = c.textSub, fontSize = 12.sp)
+            } else {
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(apps, key = { it.packageName }) { app ->
+                        val checked = app.packageName in selected.value
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                selected.value = if (checked) selected.value - app.packageName else selected.value + app.packageName
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = checked, onCheckedChange = {
+                                selected.value = if (it) selected.value + app.packageName else selected.value - app.packageName
+                            })
+                            Column(Modifier.weight(1f)) {
+                                Text(app.label, color = c.text, fontSize = 13.sp)
+                                Text(app.packageName, color = c.textSub, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    )
 }
 
 @Composable

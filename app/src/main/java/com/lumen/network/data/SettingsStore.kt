@@ -34,6 +34,24 @@ object Keys {
 
     /** 连接协议：auto / h3 / h2 / wg。 */
     val protocol = stringPreferencesKey("protocol")
+
+    /** 分应用代理：off / include / exclude。 */
+    val splitMode = stringPreferencesKey("split_mode")
+
+    /** 分应用清单（JSON 数组，包名）。 */
+    val splitApps = stringPreferencesKey("split_apps")
+
+    /** 隧道内 DNS 服务器地址（逗号分隔）。 */
+    val dnsServer = stringPreferencesKey("dns_server")
+
+    /** 上次探测得到的安全 MTU（1280 / 1310 / 1360）。 */
+    val masqueMtu = intPreferencesKey("masque_mtu")
+
+    /** 按网络指纹缓存的入口测速排序：{"cell":"{\"rank\":.., \"at\":..}"}。 */
+    val masqueRankByNet = stringPreferencesKey("masque_rank_by_net")
+
+    /** 是否在连接前做入口测速（默认开）。 */
+    val probeBeforeConnect = booleanPreferencesKey("probe_before_connect")
 }
 
 /**
@@ -52,8 +70,28 @@ class SettingsStore(private val context: Context) {
             masqueProfile = p[Keys.masqueProfile] ?: "",
             masqueLastGood = p[Keys.masqueLastGood] ?: "",
             masqueLastGoodByNet = parseHostMap(p[Keys.masqueLastGoodByNet] ?: ""),
-            protocol = Protocol.from(p[Keys.protocol] ?: "").key
+            protocol = Protocol.from(p[Keys.protocol] ?: "").key,
+            splitMode = p[Keys.splitMode] ?: "off",
+            splitApps = parseList(p[Keys.splitApps] ?: ""),
+            dnsServer = p[Keys.dnsServer] ?: "1.1.1.1,1.0.0.1",
+            masqueMtu = p[Keys.masqueMtu] ?: 1280,
+            masqueRankByNet = parseHostMap(p[Keys.masqueRankByNet] ?: ""),
+            probeBeforeConnect = p[Keys.probeBeforeConnect] ?: true
         )
+    }
+
+    /**
+     * 记下这个网络下的入口测速结果（JSON 字符串）。
+     * 蜂窝和 Wi-Fi 对同一批入口的可达性完全不同，必须分开记。
+     */
+    suspend fun rememberMasqueRank(netKey: String, rankJson: String) {
+        if (netKey.isBlank() || rankJson.isBlank()) return
+        val current = LinkedHashMap(parseHostMap(context.lumenDataStore.data.first()[Keys.masqueRankByNet] ?: ""))
+        current[netKey] = rankJson
+        while (current.size > MAX_NET_KEYS) current.remove(current.keys.first())
+        context.lumenDataStore.edit {
+            it[Keys.masqueRankByNet] = JSONObject(current as Map<*, *>).toString()
+        }
     }
 
     suspend fun <T> set(key: Preferences.Key<T>, value: T) {
@@ -96,6 +134,21 @@ class SettingsStore(private val context: Context) {
                 }
             } catch (_: Exception) {
                 emptyMap()
+            }
+        }
+
+        private fun parseList(raw: String): List<String> {
+            if (raw.isBlank()) return emptyList()
+            return try {
+                val arr = org.json.JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optString(i)
+                        if (v.isNotBlank()) add(v)
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
             }
         }
     }
