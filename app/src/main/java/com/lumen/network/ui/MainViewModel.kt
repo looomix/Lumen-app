@@ -69,7 +69,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val liveMtu: StateFlow<Int> = LumenVpnService.liveMtu
     val logs = LumenVpnService.logs
 
-    private val _quality = MutableStateFlow(QualitySnapshot(0, 0, 0.0, 0))
+    private val _quality = MutableStateFlow(QualitySnapshot(-1, 0, -1.0, 0))
     val quality: StateFlow<QualitySnapshot> = _quality.asStateFlow()
 
     private val _samples = MutableStateFlow<List<SpeedSample>>(emptyList())
@@ -323,6 +323,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun refreshQuality() {
         qualityJob?.cancel()
+        // 测量期间不要拿上一轮的 0 值占位：先切成「—」，测完再写真实值。
+        _quality.value = QualitySnapshot(-1, 0, -1.0, 0)
         qualityJob = viewModelScope.launch {
             // 连接过程中（PREPARING/CONNECTING）测出来的是半条路径：
             // 之前这里直接 return，导致连上后首页停在初始的 0ms/0%/0.0M。

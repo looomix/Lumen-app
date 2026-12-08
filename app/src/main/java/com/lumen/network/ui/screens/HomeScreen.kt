@@ -114,8 +114,8 @@ fun HomeScreen(vm: MainViewModel) {
                         "延迟", if (quality.latencyMs < 0) "—" else "${quality.latencyMs}ms",
                         if (quality.latencyMs in 0..120) c.success else c.text
                     )
-                    StatChip("丢包", "${quality.lossPercent}%", if (quality.lossPercent == 0) c.success else c.warning)
-                    StatChip("速度", String.format(java.util.Locale.US, "%.1fM", quality.throughputMbps), c.tertiary)
+                    StatChip("丢包", if (quality.lossPercent < 0) "—" else "${quality.lossPercent}%", if (quality.lossPercent == 0) c.success else c.warning)
+                    StatChip("速度", if (quality.throughputMbps < 0) "—" else String.format(java.util.Locale.US, "%.1fM", quality.throughputMbps), c.tertiary)
                     StatChip("出口", if (ip.length > 10) ip.take(7) + "…" else ip, c.primary)
                 }
                 Spacer(Modifier.height(14.dp))
