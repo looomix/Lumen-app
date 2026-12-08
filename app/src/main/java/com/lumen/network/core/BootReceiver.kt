@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.lumen.network.data.SettingsStore
+import com.lumen.network.ui.i18n.AppLanguage
+import com.lumen.network.ui.i18n.I18n
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -18,8 +20,9 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val auto = SettingsStore(context.applicationContext).settings.first().autoConnect
-                if (auto && LumenVpnService.prepareIntent(context.applicationContext) == null) {
+                val s = SettingsStore(context.applicationContext).settings.first()
+                I18n.current = AppLanguage.resolve(s.language)
+                if (s.autoConnect && LumenVpnService.prepareIntent(context.applicationContext) == null) {
                     LumenVpnService.start(context.applicationContext)
                 }
             } catch (_: Exception) {

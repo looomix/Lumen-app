@@ -29,7 +29,7 @@ enum class AppLanguage(val key: String) {
  */
 object I18n {
     @Volatile
-    var current: AppLanguage = AppLanguage.ZH
+    var current: AppLanguage = AppLanguage.resolve("system")
 
     fun tr(zh: String, en: String): String = if (current == AppLanguage.EN) en else zh
 }
