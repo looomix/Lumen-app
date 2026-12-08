@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lumen.network.ui.CheckState
 import com.lumen.network.ui.MainViewModel
+import com.lumen.network.data.formatBytes
 import com.lumen.network.ui.components.EmptyHint
 import com.lumen.network.ui.components.GlassCard
 import com.lumen.network.ui.components.Segmented
@@ -147,7 +148,7 @@ private fun DiagnosticsTab(vm: MainViewModel) {
                     InfoLine("当前出口 IP", ip)
                     InfoLine(
                         "隧道流量",
-                        "↑${formatTraffic(tunnel.upBytes)} ↓${formatTraffic(tunnel.downBytes)}"
+                        "↑${formatBytes(tunnel.upBytes)} ↓${formatBytes(tunnel.downBytes)}"
                     )
                     InfoLine("数据面", "MASQUE H3 / H2 → WireGuard 兜底（Cloudflare）")
                     InfoLine("检测方式", "本地加密探测，不上传数据")
@@ -157,12 +158,6 @@ private fun DiagnosticsTab(vm: MainViewModel) {
         }
         item { Spacer(Modifier.height(20.dp)) }
     }
-}
-
-private fun formatTraffic(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    else -> String.format("%.1f MB", bytes / 1024.0 / 1024.0)
 }
 
 @Composable
