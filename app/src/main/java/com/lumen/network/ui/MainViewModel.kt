@@ -14,6 +14,7 @@ import com.lumen.network.data.QualitySnapshot
 import com.lumen.network.data.SettingsStore
 import com.lumen.network.data.SpeedSample
 import com.lumen.network.data.TunnelTraffic
+import com.lumen.network.data.formatBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -84,6 +85,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _toast = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toast: SharedFlow<String> = _toast
 
+    /** 远端有新版本时给出 tag（例如 v1.4.6），没有更新或没检查出来则为 null。 */
+    private val _updateTag = MutableStateFlow<String?>(null)
+    val updateTag: StateFlow<String?> = _updateTag.asStateFlow()
+
+    /** 同一时刻只允许一次测速：它在跑的时候再点「重新检测」不应该叠加 IO。 */
+    private var measuring = false
+
     init {
         viewModelScope.launch {
             LumenVpnService.lastError.collect { message ->
@@ -91,15 +99,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
         // 连上之后延迟与出口 IP 都会变，这里在状态跃迁时补一次刷新，
-        // 避免首页一直显示直连时的旧数据。
+        // 避免首页一直显示直连时的旧数据。等 2 秒再测：隧道刚建立时 TCP/TLS 还在铺路，
+        // 立刻测会量到 4 秒以上的假延迟。
         viewModelScope.launch {
             var previous = ConnState.IDLE
             connState.collect { current ->
-                if (current == ConnState.CONNECTED && previous != ConnState.CONNECTED) refreshQuality()
+                if (current == ConnState.CONNECTED && previous != ConnState.CONNECTED) {
+                    delay(2_000)
+                    refreshQuality()
+                }
                 previous = current
             }
         }
         refreshQuality()
+        checkUpdate()
     }
 
     fun toggleConnection() {
@@ -196,22 +209,87 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 给界面用的轻提示，避免 UI 层直接操作内部 SharedFlow。 */
+    /** 写设置项的统一入口：UI 层不直接碰 DataStore。 */
     suspend fun <T> update(key: Preferences.Key<T>, value: T) {
         store.set(key, value)
     }
 
     fun refreshQuality() = viewModelScope.launch {
-        val result = NetworkProbe.measure { sample ->
-            _samples.value = (_samples.value + sample).takeLast(30)
+        // 建连过程中量到的是半成品路径（实测延迟 4 秒、抖动 3.5 秒），
+        // 那组数字既没意义又会误导用户，不如等隧道稳定。
+        val state = connState.value
+        if (state == ConnState.PREPARING || state == ConnState.CONNECTING || state == ConnState.DISCONNECTING) return@launch
+        if (measuring) return@launch
+        measuring = true
+        try {
+            val result = NetworkProbe.measure { sample ->
+                _samples.value = (_samples.value + sample).takeLast(30)
+            }
+            _quality.value = result
+            refreshPublicIp()
+        } finally {
+            measuring = false
         }
-        _quality.value = result
-        refreshPublicIp()
     }
 
     private suspend fun refreshPublicIp() {
         _publicIp.value = withContext(Dispatchers.IO) {
             runCatching { NetworkProbe.publicIp() }.getOrDefault("—")
+        }
+    }
+
+    /** 静默查一次最新版本；网络不允许就永远保持 null，不打扰任何人。 */
+    fun checkUpdate() = viewModelScope.launch(Dispatchers.IO) {
+        val remote = runCatching { NetworkProbe.latestReleaseTag("looomix/lumen-app") }.getOrNull() ?: return@launch
+        if (isNewer(remote, com.lumen.network.BuildConfig.VERSION_NAME)) {
+            _updateTag.value = remote
+        }
+    }
+
+    private fun isNewer(remote: String, current: String): Boolean {
+        val a = remote.removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
+        val b = current.removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
+        if (a.isEmpty()) return false
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+
+    /**
+     * 把当前日志整理成可分享的纯文本。
+     *
+     * 原来只能对着屏幕截图；连不上时最需要的恰恰是「把这 300 行原样发出来」。
+     * 内容已经经过 [com.lumen.network.data.LogRepository] 的脱敏处理。
+     */
+    fun shareLogs(context: android.content.Context) {
+        val entries = logs.logs.value.reversed()
+        if (entries.isEmpty()) {
+            viewModelScope.launch { _toast.emit("暂无日志可导出，先连接一次") }
+            return
+        }
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+        val body = buildString {
+            appendLine("Lumen ${com.lumen.network.BuildConfig.VERSION_NAME} (${com.lumen.network.BuildConfig.VERSION_CODE})")
+            appendLine("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}")
+            appendLine("状态：${connState.value.label}${hint.value?.let { " · $it" } ?: ""}")
+            appendLine("----")
+            entries.forEach { log ->
+                appendLine("${time.format(log.time)} [${log.level}] ${log.tag}: ${log.message}")
+            }
+        }
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "Lumen 诊断日志")
+            putExtra(android.content.Intent.EXTRA_TEXT, body)
+        }
+        runCatching {
+            context.startActivity(
+                android.content.Intent.createChooser(send, "导出日志")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         }
     }
 
@@ -251,7 +329,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 val tt = tunnelTraffic.value
                 set(
                     "WARP 隧道", CheckState.PASS,
-                    "运行中 · ↑${formatTraffic(tt.upBytes)} ↓${formatTraffic(tt.downBytes)} · 出口已切换为 Cloudflare"
+                    "运行中 · ↑${formatBytes(tt.upBytes)} ↓${formatBytes(tt.downBytes)} · 出口已切换为 Cloudflare"
                 )
             }
             ConnState.ERROR -> set("WARP 隧道", CheckState.FAIL, "隧道建立失败，请查看日志")
@@ -262,11 +340,6 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         _toast.emit("网络自检完成")
     }
 
-    private fun formatTraffic(bytes: Long): String = when {
-        bytes < 1024 -> "$bytes B"
-        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-        else -> String.format("%.1f MB", bytes / 1024.0 / 1024.0)
-    }
 
     fun addLog(level: String, tag: String, message: String) = LumenVpnService.logs.add(level, tag, message)
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lumen.network.data.ChannelKind
 import com.lumen.network.data.ConnState
+import com.lumen.network.data.formatBytes
 import com.lumen.network.ui.MainViewModel
 import com.lumen.network.ui.components.Dot
 import com.lumen.network.ui.components.GlassCard
@@ -168,11 +169,4 @@ private fun DetailRow(label: String, value: String) {
         Text(label, color = c.textSub, fontSize = 12.sp)
         Text(value, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
-}
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    bytes < 1024L * 1024 * 1024 -> String.format("%.1f MB", bytes / 1024.0 / 1024.0)
-    else -> String.format("%.2f GB", bytes / 1024.0 / 1024.0 / 1024.0)
 }

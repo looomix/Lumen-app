@@ -140,6 +140,15 @@ object NetworkProbe {
         }
     }
 
+    /**
+     * 读取 GitHub 最新 release 的 tag（v1.4.x）。失败返回 null。
+     * 只取 8KB，避免把整个 release JSON（含所有资产描述）读进来。
+     */
+    suspend fun latestReleaseTag(repo: String): String? = withContext(Dispatchers.IO) {
+        val raw = fetchText("https://api.github.com/repos/$repo/releases/latest", 6_000, 8_192) ?: return@withContext null
+        Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.getOrNull(1)
+    }
+
     /** 系统 DNS 解析测试。 */
     suspend fun systemDnsTest(host: String = "www.baidu.com"): String? = withContext(Dispatchers.IO) {
         try {
@@ -149,7 +158,7 @@ object NetworkProbe {
         }
     }
 
-    private fun fetchText(url: String, timeout: Int): String? {
+    private fun fetchText(url: String, timeout: Int, maxChars: Int = 512): String? {
         var conn: HttpsURLConnection? = null
         return try {
             conn = URL(url).openConnection() as HttpsURLConnection
@@ -157,7 +166,7 @@ object NetworkProbe {
             conn.readTimeout = timeout
             conn.instanceFollowRedirects = true
             conn.setRequestProperty("User-Agent", "Lumen/1.0 (Android)")
-            conn.inputStream.bufferedReader().use { it.readText().take(512) }
+            conn.inputStream.bufferedReader().use { it.readText().take(maxChars) }
         } catch (_: Exception) {
             null
         } finally {

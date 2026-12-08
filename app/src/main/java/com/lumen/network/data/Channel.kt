@@ -28,7 +28,6 @@ data class Channel(
     val failStreak: Int = 0
 ) {
 
-
     val statusLabel: String
         get() = when {
             !enabled -> "已停用"

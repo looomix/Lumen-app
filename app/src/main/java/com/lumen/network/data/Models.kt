@@ -22,8 +22,7 @@ data class QualitySnapshot(
     val latencyMs: Int,
     val lossPercent: Int,
     val throughputMbps: Double,
-    val jitterMs: Int,
-
+    val jitterMs: Int
 )
 
 data class AppLog(
@@ -33,11 +32,6 @@ data class AppLog(
     val tag: String,
     val message: String
 )
-
-/**
- * 上游 SOCKS5 配置。支持直接粘贴 socks5://user:pass@host:port，
- * 也支持 host:port 加独立账号密码两种写法。
- */
 
 /**
  * 应用设置。WARP 全流量模式下可调的只有主题与开机自连：
@@ -54,8 +48,10 @@ data class LumenSettings(
     val masqueProfile: String = "",
     /** 上次成功的 MASQUE 协议（h2 / h3），空表示走 auto。 */
     val masqueMode: String = "",
-    /** 上次成功的 MASQUE 入口 IP。 */
-    val masqueLastGood: String = ""
+    /** 上次成功的 MASQUE 入口 IP（全局兜底）。 */
+    val masqueLastGood: String = "",
+    /** 按网络指纹记的上次成功入口，见 [SettingsStore.rememberMasqueHost]。 */
+    val masqueLastGoodByNet: Map<String, String> = emptyMap()
 )
 
 /** Cloudflare WARP 账号配置（注册接口返回），用于生成 WireGuard 配置。 */

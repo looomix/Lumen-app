@@ -1,5 +1,7 @@
 package com.lumen.network.core
 
+import org.json.JSONObject
+
 /**
  * Go 引擎门面（MASQUE H3/H2）。
  *
@@ -13,17 +15,32 @@ package com.lumen.network.core
  */
 object GoEngine {
 
-    /** 库是否加载成功。没加载成功时调用任何 native 方法都会直接崩，必须先看这个。 */
-    val available: Boolean = try {
-        System.loadLibrary("lumenengine")
-        true
-    } catch (_: Throwable) {
-        false
+    /** 引擎阶段。与 Go 侧 phase 枚举一一对应（code 相同），不再靠比对字符串。 */
+    enum class Phase(val code: Int) {
+        IDLE(0), CONNECTING(1), CONNECTED(2), ERROR(3);
+
+        companion object {
+            fun from(name: String?, code: Int): Phase =
+                entries.firstOrNull { it.code == code } ?: entries.firstOrNull { it.name.equals(name, true) } ?: IDLE
+        }
+    }
+
+    /**
+     * 库是否加载成功。没加载成功时调用任何 native 方法都会直接崩，必须先看这个。
+     * 首次访问会触发 System.loadLibrary，由 LumenApp 在启动时预热。
+     */
+    val available: Boolean by lazy {
+        try {
+            System.loadLibrary("lumenengine")
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /**
      * 启动隧道。
-     * @param mode auto（先 H3 后 H2）/ h3 / h2
+     * @param mode auto（H3 与 H2 并行竞速）/ h3 / h2
      * @return 空串表示已启动，非空串是失败原因
      */
     external fun nativeStart(
@@ -38,7 +55,7 @@ object GoEngine {
 
     external fun nativeStop()
 
-    /** "idle" / "connecting|…" / "connected|h2 162.159.198.2" / "error|原因" */
+    /** 状态 JSON：{"phase":"connected","code":2,"info":"h3 162.159.198.1:443"} */
     external fun nativeState(): String
 
     /** 取走并清空自上次调用以来的引擎日志（每行一条）。 */
@@ -50,21 +67,29 @@ object GoEngine {
     /** 注册一台 MASQUE 设备，返回档案 JSON；失败返回 "ERR: …"。要放在 IO 线程调用。 */
     external fun nativeRegister(): String
 
-    external fun nativeLastGood(): String
-
-    data class State(val phase: String, val info: String) {
-        val connected: Boolean get() = phase == "connected"
-        val failed: Boolean get() = phase == "error"
+    data class State(val phase: Phase, val info: String) {
+        val connected: Boolean get() = phase == Phase.CONNECTED
+        val failed: Boolean get() = phase == Phase.ERROR
+        val stopped: Boolean get() = phase == Phase.IDLE
     }
 
+    /** 解析引擎状态。任何异常都折算成 ERROR，调用方不需要再 try。 */
     fun state(): State {
         val raw = try {
             nativeState()
         } catch (_: Throwable) {
-            return State("error", "引擎未加载")
+            return State(Phase.ERROR, "引擎未加载")
         }
-        val i = raw.indexOf('|')
-        return if (i < 0) State(raw, "") else State(raw.substring(0, i), raw.substring(i + 1))
+        if (raw.isEmpty()) return State(Phase.IDLE, "")
+        return try {
+            val o = JSONObject(raw)
+            State(Phase.from(o.optString("phase"), o.optInt("code", -1)), o.optString("info"))
+        } catch (_: Throwable) {
+            // 兼容旧版引擎的 "phase|info" 文本格式
+            val i = raw.indexOf('|')
+            if (i < 0) State(Phase.from(raw, -1), "") else
+                State(Phase.from(raw.substring(0, i), -1), raw.substring(i + 1))
+        }
     }
 
     /** 读取流量计数；失败时返回 0,0，界面显示 0 不影响隧道本身。 */

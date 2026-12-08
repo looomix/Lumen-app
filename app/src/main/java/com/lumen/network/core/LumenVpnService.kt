@@ -7,9 +7,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -23,10 +26,12 @@ import com.lumen.network.data.LogRepository
 import com.lumen.network.data.LumenSettings
 import com.lumen.network.data.SettingsStore
 import com.lumen.network.data.TunnelTraffic
+import com.lumen.network.data.formatBytes
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import java.net.InetAddress
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -67,6 +72,19 @@ class LumenVpnService : GoBackend.VpnService() {
     @Volatile private var settingsCache: LumenSettings? = null
 
     private var channelStore: ChannelStore? = null
+
+    /** 默认网络变化（Wi-Fi ↔ 蜂窝 / 换卡）时置位，由守护循环立刻重建隧道。 */
+    @Volatile private var networkChanged = false
+    /** 上一次看到的默认网络，用来区分"真的换了"和重复回调。 */
+    private var lastNetwork: Network? = null
+    /** 当前承载流量的协议（h3 / h2），用于通知栏展示。 */
+    @Volatile private var liveProtocol = ""
+    /** 通知栏上次刷新时间，避免每次都刷。 */
+    private var lastNotifyAt = 0L
+    /** 网络回调句柄，onDestroy 要注销，否则服务销毁后仍持有实例。 */
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    /** WireGuard 流量统计循环；重连时必须换一个新的，否则旧循环已随 warpUp=false 退出。 */
+    private var warpStatsJob: Job? = null
 
     /** MASQUE 的 TUN。整条 MASQUE 生命周期只有这一块，隧道重连不碰它。 */
     private var tun: ParcelFileDescriptor? = null
@@ -112,6 +130,22 @@ class LumenVpnService : GoBackend.VpnService() {
         if (!GoEngine.available) {
             logs.add("ERROR", "MASQUE", "Go 引擎未加载（当前 ABI 缺少 liblumenengine.so），MASQUE 通道不可用")
         }
+        // 网络一换（Wi-Fi → 蜂窝、换卡、飞行模式恢复），底层 socket 立即失效。
+        // 只靠 60 秒一次的探活要连失败 3 次才反应，这里直接通知守护循环重建。
+        runCatching {
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val prev = lastNetwork
+                    lastNetwork = network
+                    if (prev != null && prev != network && (masqueUp || warpUp)) {
+                        networkChanged = true
+                        logs.add("INFO", "NET", "默认网络已切换，准备重建隧道")
+                    }
+                }
+            }
+            netCallback = cb
+            getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(cb)
+        }
     }
 
     /** 显式拆除：三条通道全关，可重复调用。 */
@@ -126,10 +160,18 @@ class LumenVpnService : GoBackend.VpnService() {
             }
             warpUp = false
         }
+        warpStatsJob?.cancel()
+        warpStatsJob = null
         connecting = false
         currentChannelId = null
         _hint.value = null
         serviceAlive = false
+        liveProtocol = ""
+        networkChanged = false
+        runCatching {
+            netCallback?.let { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(it) }
+        }
+        netCallback = null
         try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {
@@ -140,6 +182,9 @@ class LumenVpnService : GoBackend.VpnService() {
         private const val CHANNEL = "lumen_vpn"
         private const val HEALTH_PROBE = "https://www.gstatic.com/generate_204"
         private const val NOTIFICATION_ID = 2026
+
+        /** 通道因为换网而中断（不是故障），调用方不应计入失败次数。 */
+        private const val NET_CHANGED = "默认网络已切换"
 
         /** 隧道 MTU：1280 是 WARP / MASQUE 的常用安全值，IPv6 场景也不会分片。 */
         private const val MTU = 1280
@@ -295,7 +340,10 @@ class LumenVpnService : GoBackend.VpnService() {
             ?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }?.id
 
         var mode = settings.masqueMode.ifBlank { "auto" }
-        var lastGood = settings.masqueLastGood
+        val netKey = networkKey()
+        // 每个网络记各自己的入口：蜂窝能走的 IP 在有些 Wi-Fi 上会被 reset，
+        // 全局只记一个会让换网后的第一次拨号白等一轮超时。
+        var lastGood = settings.masqueLastGoodByNet[netKey] ?: settings.masqueLastGood
         var failures = 0
         var everConnected = false
 
@@ -304,7 +352,8 @@ class LumenVpnService : GoBackend.VpnService() {
             _hint.value = "正在建立 MASQUE 通道（$mode）…"
 
             val tr = try {
-                MasqueTransport.open(this)
+                // 已知走 h3 的网络不必再花时间拨 TCP；只有可能用到 H2 时才准备它。
+                MasqueTransport.open(this, wantTcp = mode != "h3")
             } catch (e: Exception) {
                 logs.add("WARN", "MASQUE", "传输 socket 准备失败：${e.message ?: e.javaClass.simpleName}")
                 null
@@ -355,10 +404,11 @@ class LumenVpnService : GoBackend.VpnService() {
             runCatching { store.set(Keys.masqueMode, protocol) }
             if (host.isNotBlank()) {
                 lastGood = host
-                runCatching { store.set(Keys.masqueLastGood, host) }
+                runCatching { store.rememberMasqueHost(netKey, host) }
             }
             currentChannelId?.let { channelStore?.markSuccess(it, (SystemClock.elapsedRealtime() - started).toInt()) }
             masqueUp = true
+            liveProtocol = protocol
             _hint.value = null
             _state.value = ConnState.CONNECTED
             logs.add(
@@ -373,7 +423,9 @@ class LumenVpnService : GoBackend.VpnService() {
             if (!serviceAlive) return true
 
             logs.add("WARN", "MASQUE", "通道中断：$lost")
-            failures++
+            // 换网不是故障：Wi-Fi ↔ 蜂窝时通道必然断一次，按失败计数会让用户
+            // 在地铁里坐两站就被判定「连续 3 次中断」而停止重连。
+            if (lost == NET_CHANGED) failures = 0 else failures++
             if (failures >= 3) {
                 // 引擎已经收摊，TUN 留在系统里会把所有流量黑洞化，必须一起拆掉。
                 closeMasque("多次中断")
@@ -443,6 +495,22 @@ class LumenVpnService : GoBackend.VpnService() {
         return pfd
     }
 
+    /**
+     * 网络指纹：蜂窝统一归成 cell（rmnet_data0/3 会随卡槽变化），Wi-Fi 归成 wifi。
+     *
+     * 只用 LinkProperties.interfaceName —— 读 SSID 需要定位权限，为了记一个入口不值得。
+     */
+    private fun networkKey(): String {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return "default"
+        val network = cm.activeNetwork ?: return "default"
+        val iface = runCatching { cm.getLinkProperties(network)?.interfaceName }.getOrNull() ?: return "default"
+        return when {
+            iface.startsWith("rmnet") -> "cell"
+            iface.startsWith("wlan") -> "wifi"
+            else -> iface
+        }
+    }
+
     /** 轮询引擎状态，直到 connected / error / 超时。返回 "<协议> <入口IP>"。 */
     private suspend fun awaitMasqueConnect(): String? {
         val start = SystemClock.elapsedRealtime()
@@ -452,7 +520,7 @@ class LumenVpnService : GoBackend.VpnService() {
             if (st.connected && st.info.isNotBlank()) return st.info
             // phase 回到 idle 只有一个含义：引擎这一轮已经收摊（失败或停止），
             // 不把它当终止条件会白等满 MASQUE_DEADLINE。
-            if (st.failed || st.phase == "idle") {
+            if (st.failed || st.stopped) {
                 logs.add("WARN", "MASQUE", "引擎报错：${st.info}")
                 return null
             }
@@ -465,13 +533,20 @@ class LumenVpnService : GoBackend.VpnService() {
     private suspend fun monitorMasque(): String {
         var probeFails = 0
         var lastProbe = SystemClock.elapsedRealtime()
+        val power = getSystemService(PowerManager::class.java)
         while (serviceAlive && masqueUp) {
-            delay(700)
+            // 息屏时没人看界面，轮询从 700ms 放宽到 2s；探活节奏不变。
+            delay(if (power?.isInteractive == true) 700L else 2000L)
             pumpEngineLogs()
             val (up, down) = GoEngine.traffic()
             _tunnelTraffic.value = TunnelTraffic(up, down)
+            notifyTraffic(up, down)
+            if (networkChanged) {
+                networkChanged = false
+                return NET_CHANGED
+            }
             val st = GoEngine.state()
-            if (st.failed || st.phase == "idle") return st.info.ifBlank { "引擎报告通道中断" }
+            if (st.failed || st.stopped) return st.info.ifBlank { "引擎报告通道中断" }
 
             if (SystemClock.elapsedRealtime() - lastProbe >= 60_000) {
                 lastProbe = SystemClock.elapsedRealtime()
@@ -574,10 +649,8 @@ class LumenVpnService : GoBackend.VpnService() {
                 "已连接 · ${channel.name} · ${outcome.endpoint.label} · 首包 ${outcome.firstPacketMs}ms"
             )
             promoteToForeground(notificationText())
-            if (firstAttempt) {
-                startWarpStats(engine)
-                startHealthLoop(engine, store)
-            }
+            startWarpStats(engine)
+            if (firstAttempt) startHealthLoop(engine, store)
         } catch (e: WarpConnector.Cancelled) {
             warpUp = false
             _hint.value = null
@@ -594,9 +667,15 @@ class LumenVpnService : GoBackend.VpnService() {
         }
     }
 
-    /** WireGuard 的上下行字节由 wireguard-go 统计。 */
+    /**
+     * WireGuard 的上下行字节由 wireguard-go 统计。
+     *
+     * 这个循环以 warpUp 为存活条件，换网重连时 warpUp 会短暂为 false 导致它退出，
+     * 所以每次连成功都重新拉一个；旧的还活着就复用，避免多条循环重复写同一个 StateFlow。
+     */
     private fun startWarpStats(engine: GoBackend) {
-        scope.launch {
+        if (warpStatsJob?.isActive == true) return
+        warpStatsJob = scope.launch {
             while (serviceAlive && warpUp) {
                 val stats = try {
                     engine.getStatistics(warpTunnel)
@@ -619,9 +698,27 @@ class LumenVpnService : GoBackend.VpnService() {
         scope.launch {
             var fails = 0
             var switches = 0
+            var lastProbe = SystemClock.elapsedRealtime()
             while (serviceAlive && warpUp) {
-                delay(60_000)
+                // 1 秒一跳：既用于网络切换的即时响应，也用来刷新通知栏速率。
+                delay(1_000)
                 if (!serviceAlive || !warpUp) break
+
+                val stats = runCatching { engine.getStatistics(warpTunnel) }.getOrNull()
+                if (stats != null) notifyTraffic(stats.totalTx(), stats.totalRx())
+
+                if (networkChanged) {
+                    networkChanged = false
+                    logs.add("INFO", "NET", "网络已切换，正在重建 WireGuard 通道")
+                    _hint.value = "网络已切换，正在重建通道…"
+                    _state.value = ConnState.CONNECTING
+                    warpUp = false
+                    connectWarp(engine, store, firstAttempt = false)
+                    lastProbe = SystemClock.elapsedRealtime()
+                    continue
+                }
+                if (SystemClock.elapsedRealtime() - lastProbe < 60_000) continue
+                lastProbe = SystemClock.elapsedRealtime()
 
                 val code = NetworkProbe.httpsStatus(HEALTH_PROBE, 4_000)
                 if (code == 204 || code == 200) {
@@ -656,9 +753,37 @@ class LumenVpnService : GoBackend.VpnService() {
     // --------------------------------------------------------------- 基础设施
 
     private fun notificationText(): String = when {
-        masqueUp -> "MASQUE 全流量运行中"
-        warpUp -> "WARP 全流量运行中"
+        masqueUp -> buildString {
+            append("MASQUE ").append(liveProtocol.ifBlank { "auto" }).append(" · 全流量")
+            val t = _tunnelTraffic.value
+            if (t.upBytes + t.downBytes > 0) {
+                append(" · ↑").append(formatBytes(t.upBytes)).append(" ↓").append(formatBytes(t.downBytes))
+            }
+        }
+        warpUp -> buildString {
+            append("WARP · WireGuard · 全流量")
+            val t = _tunnelTraffic.value
+            if (t.upBytes + t.downBytes > 0) {
+                append(" · ↑").append(formatBytes(t.upBytes)).append(" ↓").append(formatBytes(t.downBytes))
+            }
+        }
         else -> "正在建立连接…"
+    }
+
+    /**
+     * 用同一个通知 ID 更新文案（而不是再走一次 startForeground）。
+     * 3 秒节流：隧道每秒都在变，但没人需要每秒闪一次通知栏。
+     */
+    private fun notifyTraffic(up: Long, down: Long) {
+        if (!masqueUp && !warpUp) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNotifyAt < 3_000) return
+        lastNotifyAt = now
+        _tunnelTraffic.value = TunnelTraffic(up, down)
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                ?.notify(NOTIFICATION_ID, notification(notificationText()))
+        }
     }
 
     /** 以正确的 foregroundServiceType 启动前台通知；失败时把原因暴露给界面。 */

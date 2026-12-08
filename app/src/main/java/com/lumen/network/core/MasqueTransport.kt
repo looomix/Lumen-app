@@ -6,7 +6,6 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.SocketException
 import org.json.JSONObject
 
 /**
@@ -17,7 +16,6 @@ data class MasqueProfile(
     val deviceId: String,
     val v4: String,
     val v6: String,
-    val lastGood: String,
     val raw: String
 ) {
     companion object {
@@ -31,7 +29,6 @@ data class MasqueProfile(
                 deviceId = id,
                 v4 = v4.substringBefore('/'),
                 v6 = o.optString("addrV6").substringBefore('/'),
-                lastGood = o.optString("lastGood"),
                 raw = raw
             )
         } catch (_: Exception) {
@@ -72,33 +69,51 @@ class MasqueTransport(
         const val PORT = 443
 
         /**
-         * 建两个受保护的 socket。
-         * @return null 表示当前网络连 H2 入口都拨不通（连 TCP 都连不上就没必要起隧道）
+         * 建一条（或两条）受保护的传输 socket。
+         *
+         * 两个 socket 都是「有就用、没有也能继续」：
+         * UDP 建不起来还有 TCP（H2），TCP 拨不通还有 UDP（H3）。
+         * 上一版把 TCP 的 connect 当成了前置条件，蜂窝网络一 reset 整个 MASQUE 就被判死，
+         * 明明 H3 还能用却直接掉到 WireGuard 兜底——这是「打不开谷歌」的一个直接原因。
+         *
+         * @param wantTcp 只有可能用到 H2 时才值得花时间拨 TCP（mode=h3 时省掉这段等待）
+         * @param tcpConnectMs TCP 只是 H2 的入场券，连不上就放弃，别让它拖慢 H3
+         * @return null 表示两种传输都没建起来，这条通道暂时不可用
          */
-        fun open(service: VpnService, tcpConnectMs: Int = 4000): MasqueTransport? {
+        fun open(service: VpnService, wantTcp: Boolean = true, tcpConnectMs: Int = 2_000): MasqueTransport? {
             var udp: DatagramSocket? = null
             var udpPfd: ParcelFileDescriptor? = null
             var tcp: Socket? = null
             var tcpPfd: ParcelFileDescriptor? = null
-            try {
-                udp = DatagramSocket()
-                if (!service.protect(udp)) throw SocketException("protect(udp) 被系统拒绝")
-                udpPfd = ParcelFileDescriptor.fromDatagramSocket(udp)
 
-                tcp = Socket()
-                tcp.tcpNoDelay = true
-                if (!service.protect(tcp)) throw SocketException("protect(tcp) 被系统拒绝")
-                tcp.connect(InetSocketAddress(InetAddress.getByName(H2_INGRESS), PORT), tcpConnectMs)
-                tcpPfd = ParcelFileDescriptor.fromSocket(tcp)
+            runCatching {
+                val s = DatagramSocket()
+                if (service.protect(s)) {
+                    udp = s
+                    udpPfd = ParcelFileDescriptor.fromDatagramSocket(s)
+                } else {
+                    s.close()
+                }
+            }
 
-                return MasqueTransport(udp, udpPfd, tcp, tcpPfd)
-            } catch (e: Exception) {
-                runCatching { udpPfd?.close() }
-                runCatching { tcpPfd?.close() }
+            if (wantTcp) runCatching {
+                val s = Socket()
+                s.tcpNoDelay = true
+                if (service.protect(s)) {
+                    s.connect(InetSocketAddress(InetAddress.getByName(H2_INGRESS), PORT), tcpConnectMs)
+                    tcp = s
+                    tcpPfd = ParcelFileDescriptor.fromSocket(s)
+                } else {
+                    s.close()
+                }
+            }
+
+            if (udpPfd == null && tcpPfd == null) {
                 runCatching { udp?.close() }
                 runCatching { tcp?.close() }
-                throw e
+                return null
             }
+            return MasqueTransport(udp, udpPfd, tcp, tcpPfd)
         }
     }
 }

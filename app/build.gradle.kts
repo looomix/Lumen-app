@@ -13,8 +13,8 @@ android {
         applicationId = "com.lumen.network"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.4.4"
+        versionCode = 19
+        versionName = "1.4.5"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -28,18 +28,23 @@ android {
         }
     }
 
-    // 发布签名：凭据放在项目根目录的 keystore.properties（不进版本库）。
-    // 文件缺失时（例如别人 clone 下来）不配置签名，assembleRelease 会产出未签名包，
-    // 而不是让整个构建直接失败。
+    // 发布签名：口令优先从环境变量读（CI/本地 shell 注入，不会落盘明文）；
+    // 没有环境变量时回落到项目根的 keystore.properties（已在 .gitignore 里）。
+    // 两者都没有时不配置签名，assembleRelease 仍能产出未签名包供验证。
     val keystoreProps = rootProject.file("keystore.properties")
+    val envPass = System.getenv("LUMEN_STORE_PASS")
+    val envKeyPass = System.getenv("LUMEN_KEY_PASS")
+    val signingReady = keystoreProps.exists() || envPass != null
     signingConfigs {
-        if (keystoreProps.exists()) {
+        if (signingReady) {
             create("release") {
-                val p = Properties().apply { keystoreProps.inputStream().use { load(it) } }
-                storeFile = rootProject.file(p.getProperty("storeFile"))
-                storePassword = p.getProperty("storePassword")
-                keyAlias = p.getProperty("keyAlias")
-                keyPassword = p.getProperty("keyPassword")
+                val p = Properties().apply {
+                    if (keystoreProps.exists()) keystoreProps.inputStream().use { load(it) }
+                }
+                storeFile = rootProject.file(System.getenv("LUMEN_STORE_FILE") ?: p.getProperty("storeFile"))
+                storePassword = envPass ?: p.getProperty("storePassword")
+                keyAlias = System.getenv("LUMEN_KEY_ALIAS") ?: p.getProperty("keyAlias")
+                keyPassword = envKeyPass ?: envPass ?: p.getProperty("keyPassword")
             }
         }
     }
@@ -50,7 +55,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (keystoreProps.exists()) signingConfig = signingConfigs.getByName("release")
+            if (signingReady) signingConfig = signingConfigs.getByName("release")
         }
     }
 

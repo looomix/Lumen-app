@@ -24,6 +24,9 @@
 -keepnames class com.wireguard.**
 -dontwarn com.wireguard.**
 
+# Application 子类：Manifest 里 android:name=".LumenApp"
+-keep class com.lumen.network.LumenApp { *; }
+
 # 系统组件（Manifest 里按类名启动）
 -keep class com.lumen.network.MainActivity { *; }
 -keep class com.lumen.network.core.LumenVpnService { *; }

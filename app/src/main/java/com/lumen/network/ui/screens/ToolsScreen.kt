@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -177,11 +178,19 @@ private fun InfoLine(label: String, value: String) {
 private fun LogsTab(vm: MainViewModel) {
     val c = LocalLumenColors.current
     val logs by vm.logs.logs.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("${logs.size} 条本地日志", color = c.textSub, fontSize = 12.sp)
-                Text("清空", color = c.primary, fontSize = 12.sp, modifier = Modifier.clickable { vm.clearLogs() })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "导出", color = c.primary, fontSize = 12.sp,
+                        modifier = Modifier.clickable { vm.shareLogs(context) }
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Text("清空", color = c.primary, fontSize = 12.sp, modifier = Modifier.clickable { vm.clearLogs() })
+                }
             }
         }
         if (logs.isEmpty()) item { EmptyHint("暂无日志。连接后会显示脱敏后的运行状态。") }
