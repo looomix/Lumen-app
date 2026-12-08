@@ -25,8 +25,6 @@ object Keys {
     /** MASQUE 档案 JSON（独立设备注册，与 WARP-WG 档案互不影响）。 */
     val masqueProfile = stringPreferencesKey("masque_profile")
 
-    /** 上次 MASQUE 成功的协议：h2 / h3，空表示还没记录（首次用 auto 竞速）。 */
-    val masqueMode = stringPreferencesKey("masque_mode")
 
     /** 上次 MASQUE 成功的入口 IP（全局兜底）。 */
     val masqueLastGood = stringPreferencesKey("masque_last_good")
@@ -49,7 +47,6 @@ class SettingsStore(private val context: Context) {
             warpEndpoint = p[Keys.warpEndpoint] ?: "",
             endpointCursor = p[Keys.endpointCursor] ?: 0,
             masqueProfile = p[Keys.masqueProfile] ?: "",
-            masqueMode = p[Keys.masqueMode] ?: "",
             masqueLastGood = p[Keys.masqueLastGood] ?: "",
             masqueLastGoodByNet = parseHostMap(p[Keys.masqueLastGoodByNet] ?: "")
         )

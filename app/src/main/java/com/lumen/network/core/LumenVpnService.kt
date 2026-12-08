@@ -127,8 +127,13 @@ class LumenVpnService : GoBackend.VpnService() {
             backendError = e.message ?: e.javaClass.simpleName
             logs.add("ERROR", "WARPG", "WireGuard 后端加载失败：$backendError")
         }
-        if (!GoEngine.available) {
-            logs.add("ERROR", "MASQUE", "Go 引擎未加载（当前 ABI 缺少 liblumenengine.so），MASQUE 通道不可用")
+        // 两个 Go 运行时（libwg-go 与 liblumenengine）在同一进程里必须先载 wg-go、再载引擎：
+        // 顺序反了会在 GoBackend 构造时稳定 signal 11（本次真机排查的直接原因）。
+        // 载入要 100–300ms，放 IO 线程做，别卡主线程。
+        scope.launch {
+            if (!GoEngine.available) {
+                logs.add("ERROR", "MASQUE", "Go 引擎未加载（当前 ABI 缺少 liblumenengine.so），MASQUE 通道不可用")
+            }
         }
         // 网络一换（Wi-Fi → 蜂窝、换卡、飞行模式恢复），底层 socket 立即失效。
         // 只靠 60 秒一次的探活要连失败 3 次才反应，这里直接通知守护循环重建。
@@ -339,7 +344,9 @@ class LumenVpnService : GoBackend.VpnService() {
         currentChannelId = channelStore?.snapshot()
             ?.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }?.id
 
-        var mode = settings.masqueMode.ifBlank { "auto" }
+        // 协议不再记忆：记住 "h3" 会让引擎下次只拨 H3，一旦那个入口的 UDP 被丢包
+        // 就要白等满 8 秒预算（实测首包 9.9s）。保持 auto，H3 与 H2 每次并行竞速。
+        val mode = "auto"
         val netKey = networkKey()
         // 每个网络记各自己的入口：蜂窝能走的 IP 在有些 Wi-Fi 上会被 reset，
         // 全局只记一个会让换网后的第一次拨号白等一轮超时。
@@ -349,11 +356,11 @@ class LumenVpnService : GoBackend.VpnService() {
 
         while (serviceAlive) {
             _state.value = if (everConnected) ConnState.CONNECTING else ConnState.PREPARING
-            _hint.value = "正在建立 MASQUE 通道（$mode）…"
+            _hint.value = "正在建立 MASQUE 通道（H3 / H2 竞速）…"
 
             val tr = try {
                 // 已知走 h3 的网络不必再花时间拨 TCP；只有可能用到 H2 时才准备它。
-                MasqueTransport.open(this, wantTcp = mode != "h3")
+                MasqueTransport.open(this, wantTcp = true)
             } catch (e: Exception) {
                 logs.add("WARN", "MASQUE", "传输 socket 准备失败：${e.message ?: e.javaClass.simpleName}")
                 null
@@ -376,7 +383,7 @@ class LumenVpnService : GoBackend.VpnService() {
                 logs.add("WARN", "MASQUE", "引擎启动失败：$err")
                 closeTransport()
                 failures++
-                if (mode != "auto") mode = "auto" else if (failures >= 3) return everConnected
+                if (failures >= 3) return everConnected
                 delay(500)
                 continue
             }
@@ -385,13 +392,7 @@ class LumenVpnService : GoBackend.VpnService() {
             if (info == null) {
                 closeTransport()
                 failures++
-                if (mode != "auto") {
-                    // 记住的协议不通了（换网络了），退回 auto 把另一个协议也试一遍
-                    logs.add("INFO", "MASQUE", "通道 $mode 不可用，改用 auto 重新探测")
-                    mode = "auto"
-                } else if (failures >= 3) {
-                    return everConnected
-                }
+                if (failures >= 3) return everConnected
                 delay(600)
                 continue
             }
@@ -401,7 +402,6 @@ class LumenVpnService : GoBackend.VpnService() {
             failures = 0
             val protocol = info.substringBefore(' ').ifBlank { mode }
             val host = info.substringAfter(' ', "")
-            runCatching { store.set(Keys.masqueMode, protocol) }
             if (host.isNotBlank()) {
                 lastGood = host
                 runCatching { store.rememberMasqueHost(netKey, host) }

@@ -46,8 +46,6 @@ data class LumenSettings(
     val endpointCursor: Int = 0,
     /** MASQUE 档案 JSON 原文；空表示还没注册过。 */
     val masqueProfile: String = "",
-    /** 上次成功的 MASQUE 协议（h2 / h3），空表示走 auto。 */
-    val masqueMode: String = "",
     /** 上次成功的 MASQUE 入口 IP（全局兜底）。 */
     val masqueLastGood: String = "",
     /** 按网络指纹记的上次成功入口，见 [SettingsStore.rememberMasqueHost]。 */
