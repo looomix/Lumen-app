@@ -16,6 +16,7 @@ import com.lumen.network.data.SettingsStore
 import com.lumen.network.data.SpeedSample
 import com.lumen.network.data.TunnelTraffic
 import com.lumen.network.data.formatBytes
+import com.lumen.network.ui.i18n.I18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -34,8 +35,10 @@ enum class CheckState { SKIP, RUNNING, PASS, FAIL }
 
 data class CheckItem(
     val name: String,
+    val nameEn: String,
     val state: CheckState = CheckState.SKIP,
-    val detail: String = "未检测"
+    val detail: String = "未检测",
+    val detailEn: String = "Not tested"
 )
 
 /**
@@ -80,10 +83,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val _checks = MutableStateFlow(
         listOf(
-            CheckItem("基础网络"),
-            CheckItem("DNS 解析"),
-            CheckItem("境外站点"),
-            CheckItem("WARP 隧道")
+            CheckItem("基础网络", "Basic network"),
+            CheckItem("DNS 解析", "DNS resolution"),
+            CheckItem("Google 可达性", "Google reachability"),
+            CheckItem("WARP 隧道", "WARP tunnel")
         )
     )
     val checks: StateFlow<List<CheckItem>> = _checks.asStateFlow()
@@ -203,18 +206,23 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
         if (connState.value != ConnState.CONNECTED) {
-            LumenVpnService.reportError("连接超时：MASQUE 与 WireGuard 通道都未建立，可更换网络后重试")
+            LumenVpnService.reportError(
+                I18n.tr(
+                    "连接超时：MASQUE 与 WireGuard 通道都未建立，可更换网络后重试",
+                    "Connection timed out: neither MASQUE nor WireGuard came up. Try another network."
+                )
+            )
         }
     }
 
     /** 立即换下一个入口：引擎内部重拨，界面只会看到入口/延迟变化。 */
     fun rotateEndpoint() = viewModelScope.launch {
         if (connState.value != ConnState.CONNECTED) {
-            _toast.emit("先连接成功后再切换入口")
+            _toast.emit(I18n.tr("先连接成功后再切换入口", "Connect first, then switch endpoints"))
             return@launch
         }
         val err = withContext(Dispatchers.IO) { LumenVpnService.rotate() }
-        _toast.emit(if (err.isBlank()) "正在切换到下一个入口…" else err)
+        _toast.emit(if (err.isBlank()) I18n.tr("正在切换到下一个入口…", "Switching to the next endpoint…") else err)
         if (err.isBlank()) {
             // 新入口的延迟与出口 IP 都可能变，等引擎重拨完成后重测一次。
             delay(3_000)
@@ -240,17 +248,17 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun setSplitMode(mode: String) = viewModelScope.launch {
         update(Keys.splitMode, mode)
-        _toast.emit("分应用策略已保存，重连后生效")
+        _toast.emit(I18n.tr("分应用策略已保存，重连后生效", "Per-app routing saved; applies after reconnect"))
     }
 
     fun setSplitApps(apps: List<String>) = viewModelScope.launch {
         update(Keys.splitApps, org.json.JSONArray(apps).toString())
-        _toast.emit("已选择 ${apps.size} 个应用，重连后生效")
+        _toast.emit(I18n.tr("已选择 ${apps.size} 个应用，重连后生效", "${apps.size} apps selected; applies after reconnect"))
     }
 
     fun setDnsServer(value: String) = viewModelScope.launch {
         update(Keys.dnsServer, value)
-        _toast.emit("DNS 已切换为 $value，重连后生效")
+        _toast.emit(I18n.tr("DNS 已切换为 $value，重连后生效", "DNS switched to $value; applies after reconnect"))
     }
 
     fun setProbeBeforeConnect(on: Boolean) = viewModelScope.launch {
@@ -272,7 +280,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         store.set(Keys.masqueLastGood, "")
         // 换账号就重新扫端点：旧端点在同一网络下仍可用，但换号后重扫一次更稳。
         store.set(Keys.warpEndpoint, "")
-        _toast.emit("已清除 WARP 账号，下次连接会重新注册并重新探测端点")
+        _toast.emit(I18n.tr("已清除 WARP 账号，下次连接会重新注册并重新探测端点", "WARP account cleared; next connect re-registers and re-probes endpoints"))
     }
 
     /**
@@ -284,7 +292,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (settings.value.protocol == proto.key) return@launch
         val wasConnected = connState.value == ConnState.CONNECTED
         update(Keys.protocol, proto.key)
-        _toast.emit(if (wasConnected) "已切换到 ${proto.label}，正在重连…" else "已切换到 ${proto.label}")
+        val protoName = I18n.tr(proto.label, proto.labelEn)
+        _toast.emit(
+            if (wasConnected) I18n.tr("已切换到 $protoName，正在重连…", "Switched to $protoName, reconnecting…")
+            else I18n.tr("已切换到 $protoName", "Switched to $protoName")
+        )
         if (!wasConnected) return@launch
         watchJob?.cancel()
         LumenVpnService.stop(app)
@@ -311,8 +323,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             startWatchConnection()
             refreshPublicIp()
         } else {
-            LumenVpnService.reportError("已取消 VPN 授权，隧道未启用")
-            viewModelScope.launch { _toast.emit("需要 VPN 授权才能启用隐私隧道") }
+            LumenVpnService.reportError(I18n.tr("已取消 VPN 授权，隧道未启用", "VPN permission was denied; the tunnel is off"))
+            viewModelScope.launch { _toast.emit(I18n.tr("需要 VPN 授权才能启用隐私隧道", "VPN permission is required to start the tunnel")) }
         }
     }
 
@@ -385,14 +397,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun shareLogs(context: android.content.Context) {
         val entries = logs.logs.value.reversed()
         if (entries.isEmpty()) {
-            viewModelScope.launch { _toast.emit("暂无日志可导出，先连接一次") }
+            viewModelScope.launch { _toast.emit(I18n.tr("暂无日志可导出，先连接一次", "No logs to export yet. Connect once first.")) }
             return
         }
         val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
         val body = buildString {
             appendLine("Lumen ${com.lumen.network.BuildConfig.VERSION_NAME} (${com.lumen.network.BuildConfig.VERSION_CODE})")
             appendLine("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}")
-            appendLine("状态：${connState.value.label}${hint.value?.let { " · $it" } ?: ""}")
+            appendLine(I18n.tr("状态：${connState.value.label}", "Status: ${connState.value.labelEn}") + (hint.value?.let { " · $it" } ?: ""))
             appendLine("----")
             entries.forEach { log ->
                 appendLine("${time.format(log.time)} [${log.level}] ${log.tag}: ${log.message}")
@@ -400,12 +412,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(android.content.Intent.EXTRA_SUBJECT, "Lumen 诊断日志")
+            putExtra(android.content.Intent.EXTRA_SUBJECT, I18n.tr("Lumen 诊断日志", "Lumen diagnostics"))
             putExtra(android.content.Intent.EXTRA_TEXT, body)
         }
         runCatching {
             context.startActivity(
-                android.content.Intent.createChooser(send, "导出日志")
+                android.content.Intent.createChooser(send, I18n.tr("导出日志", "Export logs"))
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         }
@@ -415,31 +427,43 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun runSelfTest() = viewModelScope.launch {
         if (_checking.value) return@launch
         _checking.value = true
-        _checks.value = _checks.value.map { it.copy(state = CheckState.RUNNING, detail = "检测中…") }
+        _checks.value = _checks.value.map {
+            it.copy(state = CheckState.RUNNING, detail = "检测中…", detailEn = "Testing…")
+        }
 
-        fun set(name: String, state: CheckState, detail: String) {
+        fun set(name: String, state: CheckState, detail: String, detailEn: String) {
             _checks.value = _checks.value.map { item ->
-                if (item.name == name) item.copy(state = state, detail = detail) else item
+                if (item.name == name) item.copy(state = state, detail = detail, detailEn = detailEn) else item
             }
         }
 
         val ip = NetworkProbe.publicIp()
-        if (ip != "未知" && ip.isNotBlank()) set("基础网络", CheckState.PASS, "出口 IP $ip")
-        else set("基础网络", CheckState.FAIL, "无法访问外网")
+        if (ip != "未知" && ip.isNotBlank()) {
+            set("基础网络", CheckState.PASS, "出口 IP $ip", "Egress IP $ip")
+        } else {
+            set("基础网络", CheckState.FAIL, "无法访问外网", "No internet access")
+        }
 
         val dnsIp = NetworkProbe.systemDnsTest()
-        if (dnsIp != null) set("DNS 解析", CheckState.PASS, "www.baidu.com → $dnsIp")
-        else set("DNS 解析", CheckState.FAIL, "系统解析失败")
+        if (dnsIp != null) {
+            set("DNS 解析", CheckState.PASS, "www.baidu.com → $dnsIp", "www.baidu.com → $dnsIp")
+        } else {
+            set("DNS 解析", CheckState.FAIL, "系统解析失败", "System DNS lookup failed")
+        }
 
         if (connState.value == ConnState.CONNECTED) {
             val code = NetworkProbe.httpsStatus("https://www.google.com/generate_204")
             if (code == 204 || code == 200) {
-                set("境外站点", CheckState.PASS, "经 WARP 访问 Google 成功（HTTP $code）")
+                set("Google 可达性", CheckState.PASS, "经 WARP 访问 Google 成功（HTTP $code）", "Google reachable via WARP (HTTP $code)")
             } else {
-                set("境外站点", CheckState.FAIL, "经 WARP 访问 Google 失败（${if (code == 0) "连接失败" else "HTTP $code"}）")
+                set(
+                    "Google 可达性", CheckState.FAIL,
+                    "经 WARP 访问 Google 失败（${if (code == 0) "连接失败" else "HTTP $code"}）",
+                    "Google unreachable via WARP (${if (code == 0) "connection failed" else "HTTP $code"})"
+                )
             }
         } else {
-            set("境外站点", CheckState.SKIP, "隧道未开启，无法验证境外站点")
+            set("Google 可达性", CheckState.SKIP, "隧道未开启，无法验证 Google 可达性", "Tunnel off; Google reachability not tested")
         }
 
         when (connState.value) {
@@ -447,15 +471,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 val tt = tunnelTraffic.value
                 set(
                     "WARP 隧道", CheckState.PASS,
-                    "运行中 · ↑${formatBytes(tt.upBytes)} ↓${formatBytes(tt.downBytes)} · 出口已切换为 Cloudflare"
+                    "运行中 · ↑${formatBytes(tt.upBytes)} ↓${formatBytes(tt.downBytes)} · 出口已切换为 Cloudflare",
+                    "Running · ↑${formatBytes(tt.upBytes)} ↓${formatBytes(tt.downBytes)} · egress via Cloudflare"
                 )
             }
-            ConnState.ERROR -> set("WARP 隧道", CheckState.FAIL, "隧道建立失败，请查看日志")
-            else -> set("WARP 隧道", CheckState.SKIP, "隧道未开启")
+            ConnState.ERROR -> set("WARP 隧道", CheckState.FAIL, "隧道建立失败，请查看日志", "Tunnel failed; check the logs")
+            else -> set("WARP 隧道", CheckState.SKIP, "隧道未开启", "Tunnel off")
         }
 
         _checking.value = false
-        _toast.emit("网络自检完成")
+        _toast.emit(I18n.tr("网络自检完成", "Self-test completed"))
     }
 
 

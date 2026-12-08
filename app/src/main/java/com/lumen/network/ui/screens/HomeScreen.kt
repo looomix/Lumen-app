@@ -31,6 +31,7 @@ import com.lumen.network.ui.components.Sparkline
 import com.lumen.network.ui.components.StatChip
 import com.lumen.network.ui.components.StatusOrb
 import com.lumen.network.ui.components.TopBar
+import com.lumen.network.ui.i18n.tr
 import com.lumen.network.ui.theme.LocalLumenColors
 
 /**
@@ -57,10 +58,10 @@ fun HomeScreen(vm: MainViewModel) {
     val activeChannel = channels.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }
 
     val statusText = when (state) {
-        ConnState.CONNECTED -> "已连接 · WARP 全流量，加密隧道已生效"
-        ConnState.CONNECTING, ConnState.PREPARING -> "正在建立安全连接…"
-        ConnState.ERROR -> "连接失败，请重试"
-        ConnState.IDLE -> "点击中央按钮建立 WARP 连接"
+        ConnState.CONNECTED -> tr("已连接 · WARP 全流量，流量已加密", "Connected · WARP full tunnel, traffic encrypted")
+        ConnState.CONNECTING, ConnState.PREPARING -> tr("正在建立安全连接…", "Establishing secure connection…")
+        ConnState.ERROR -> tr("连接失败，请重试", "Connection failed, please retry")
+        ConnState.IDLE -> tr("点击中央按钮建立 WARP 连接", "Tap the button to connect to WARP")
     }
 
     Column(
@@ -70,7 +71,7 @@ fun HomeScreen(vm: MainViewModel) {
             .padding(bottom = 24.dp)
     ) {
         Spacer(Modifier.height(20.dp))
-        TopBar("Lumen", "一键连接，无需设置", badge = "WARP")
+        TopBar("Lumen", tr("一键连接，无需设置", "One-tap connect, no setup required"), badge = "WARP")
         Spacer(Modifier.height(14.dp))
 
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -93,7 +94,10 @@ fun HomeScreen(vm: MainViewModel) {
                 )
             }
             Text(
-                "WARP 上行 ↑${formatBytes(tunnel.upBytes)} · 下行 ↓${formatBytes(tunnel.downBytes)}",
+                tr(
+                    "WARP 上行 ↑${formatBytes(tunnel.upBytes)} · 下行 ↓${formatBytes(tunnel.downBytes)}",
+                    "WARP ↑${formatBytes(tunnel.upBytes)} · ↓${formatBytes(tunnel.downBytes)}"
+                ),
                 color = if (connected) c.success else c.textSub, fontSize = 11.sp,
                 modifier = Modifier.padding(top = 5.dp)
             )
@@ -111,12 +115,12 @@ fun HomeScreen(vm: MainViewModel) {
             Column(Modifier.padding(18.dp)) {
                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                     StatChip(
-                        "延迟", if (quality.latencyMs < 0) "—" else "${quality.latencyMs}ms",
+                        tr("延迟", "Latency"), if (quality.latencyMs < 0) "—" else "${quality.latencyMs}ms",
                         if (quality.latencyMs in 0..120) c.success else c.text
                     )
-                    StatChip("丢包", if (quality.lossPercent < 0) "—" else "${quality.lossPercent}%", if (quality.lossPercent == 0) c.success else c.warning)
-                    StatChip("速度", if (quality.throughputMbps < 0) "—" else String.format(java.util.Locale.US, "%.1fM", quality.throughputMbps), c.tertiary)
-                    StatChip("出口", if (ip.length > 10) ip.take(7) + "…" else ip, c.primary)
+                    StatChip(tr("丢包", "Loss"), if (quality.lossPercent < 0) "—" else "${quality.lossPercent}%", if (quality.lossPercent == 0) c.success else c.warning)
+                    StatChip(tr("速度", "Speed"), if (quality.throughputMbps < 0) "—" else String.format(java.util.Locale.US, "%.1fM", quality.throughputMbps), c.tertiary)
+                    StatChip(tr("出口", "Exit"), if (ip.length > 10) ip.take(7) + "…" else ip, c.primary)
                 }
                 Spacer(Modifier.height(14.dp))
                 Sparkline(samples.map { it.value }, Modifier.fillMaxWidth().height(44.dp))
@@ -124,7 +128,7 @@ fun HomeScreen(vm: MainViewModel) {
         }
 
         Spacer(Modifier.height(18.dp))
-        SectionTitle("当前通道")
+        SectionTitle(tr("当前通道", "Current channel"))
         Spacer(Modifier.height(10.dp))
         GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(
@@ -135,16 +139,17 @@ fun HomeScreen(vm: MainViewModel) {
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        activeChannel?.name ?: "WARP · 自动选路",
+                        activeChannel?.name ?: tr("WARP · 自动选路", "WARP · Auto routing"),
                         color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        activeChannel?.let { "${it.kind.label} · ${it.statusLabel}" } ?: "智能通道 · Cloudflare",
+                        activeChannel?.let { "${tr(it.kind.label, it.kind.labelEn)} · ${tr(it.statusLabel, it.statusLabelEn)}" }
+                            ?: tr("智能通道 · Cloudflare", "Smart channel · Cloudflare"),
                         color = c.textSub, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp)
                     )
                 }
                 Text(
-                    if (connected) "运行中" else "待连接",
+                    if (connected) tr("运行中", "Running") else tr("待连接", "Idle"),
                     color = if (connected) c.success else c.textSub, fontSize = 11.sp
                 )
             }
@@ -160,11 +165,11 @@ fun HomeScreen(vm: MainViewModel) {
                     // 这里不要用 SectionTitle：它内部是 fillMaxWidth 的 Row，
                     // 放进 SpaceBetween 的外层 Row 会把标题撑满整行、把「换入口」
                     // 挤出卡片，并且把整行高度抬到一百多 dp。
-                    Text("连接详情", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("连接详情", "Connection details"), color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.weight(1f))
                     if (connected) {
                         Text(
-                            "换入口 ↻",
+                            tr("换入口 ↻", "Rotate ↻"),
                             color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                             modifier = Modifier
                                 .clickable { vm.rotateEndpoint() }
@@ -174,12 +179,12 @@ fun HomeScreen(vm: MainViewModel) {
                 }
                 Spacer(Modifier.height(8.dp))
                 DetailRow(
-                    "通道入口",
-                    endpoint.ifBlank { s.masqueLastGood.ifBlank { s.warpEndpoint }.ifBlank { "自动选择（最优延迟）" } }
+                    tr("通道入口", "Endpoint"),
+                    endpoint.ifBlank { s.masqueLastGood.ifBlank { s.warpEndpoint }.ifBlank { tr("自动选择（最优延迟）", "Auto (lowest latency)") } }
                 )
-                DetailRow("数据面", "WARP · MASQUE H3/H2 → WireGuard 兜底")
-                DetailRow("DNS", s.dnsServer.ifBlank { "由 WARP 托管" })
-                DetailRow("MTU", "$mtu · 自动探测")
+                DetailRow(tr("数据面", "Data plane"), tr("WARP · MASQUE H3/H2 → WireGuard 兜底", "WARP · MASQUE H3/H2 → WireGuard fallback"))
+                DetailRow("DNS", s.dnsServer.ifBlank { tr("由 WARP 托管", "Managed by WARP") })
+                DetailRow("MTU", tr("$mtu · 自动探测", "$mtu · auto-probed"))
             }
         }
 
@@ -187,17 +192,26 @@ fun HomeScreen(vm: MainViewModel) {
         Spacer(Modifier.height(18.dp))
         GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Column(Modifier.padding(18.dp)) {
-                Text("免责声明", color = c.warning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr("免责声明", "Disclaimer"), color = c.warning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Lumen 是一个开源的 Cloudflare WARP 客户端，只负责把本机流量转发到 Cloudflare 的出口，" +
-                        "不提供、不运营任何代理服务或网络接入服务。请仅在遵守所在地法律法规、运营商条款与 Cloudflare 服务条款的前提下使用；" +
-                        "因使用本软件产生的一切后果由使用者自行承担。",
+                    tr(
+                        "Lumen 是一个开源的 Cloudflare WARP 客户端，只负责把本机流量转发到 Cloudflare 的出口，" +
+                            "不提供、不运营任何代理服务或网络接入服务。请仅在遵守所在地法律法规、运营商条款与 Cloudflare 服务条款的前提下使用；" +
+                            "因使用本软件产生的一切后果由使用者自行承担。",
+                        "Lumen is an open-source Cloudflare WARP client. It only forwards local traffic to Cloudflare's " +
+                            "WARP egress and does not provide or operate any proxy or network access service. Use it only " +
+                            "in compliance with applicable laws, carrier terms, and Cloudflare's terms of service. You " +
+                            "accept all consequences of using this software."
+                    ),
                     color = c.textSub, fontSize = 11.sp
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "软件按“现状”提供，不附带任何明示或暗示的担保。完整条款见项目 README 的「免责声明」章节。",
+                    tr(
+                        "软件按“现状”提供，不附带任何明示或暗示的担保。完整条款见项目 README 的「免责声明」章节。",
+                        "Provided \"AS IS\", without any express or implied warranty. See the Disclaimer section in the project README for the full terms."
+                    ),
                     color = c.textSub, fontSize = 10.sp
                 )
             }

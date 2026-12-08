@@ -16,6 +16,8 @@ import org.json.JSONObject
 private val Context.lumenDataStore: DataStore<Preferences> by preferencesDataStore(name = "lumen_settings")
 
 object Keys {
+    /** 界面语言：system / zh / en。 */
+    val language = stringPreferencesKey("language")
     val theme = stringPreferencesKey("theme")
     val autoConnect = booleanPreferencesKey("auto_connect")
     val warpProfile = stringPreferencesKey("warp_profile")
@@ -65,6 +67,9 @@ class SettingsStore(private val context: Context) {
 
     val settings: Flow<LumenSettings> = context.lumenDataStore.data.map { p ->
         LumenSettings(
+            language = (p[Keys.language] ?: "system").let {
+                if (it == "zh" || it == "en") it else "system"
+            },
             theme = ThemeMode.from(p[Keys.theme] ?: "DARK"),
             autoConnect = p[Keys.autoConnect] ?: false,
             warpProfile = WarpProfile.fromJson(p[Keys.warpProfile] ?: ""),

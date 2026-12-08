@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lumen.network.ui.i18n.tr
 import com.lumen.network.ui.theme.LocalLumenColors
 
 @Composable
@@ -163,7 +164,7 @@ fun StatusOrb(
             ) {
                 Icon(
                     Icons.Filled.PowerSettingsNew,
-                    contentDescription = "连接开关",
+                    contentDescription = tr("连接开关", "Connection toggle"),
                     tint = if (connected) c.success else c.primary,
                     modifier = Modifier.size(44.dp)
                 )

@@ -6,9 +6,9 @@ import org.json.JSONObject
  * 通道类型。v1.4.0 起只保留 WARP over WireGuard 这一条数据面，
  * 其余类型（MASQUE / VLESS / Trojan / VMess / SS / Hysteria2 / SOCKS5）已随订阅功能一起删除。
  */
-enum class ChannelKind(val label: String) {
-    WARP_WG("WARP · 智能通道"),
-    UNKNOWN("未知");
+enum class ChannelKind(val label: String, val labelEn: String) {
+    WARP_WG("WARP · 智能通道", "WARP · Smart channel"),
+    UNKNOWN("未知", "Unknown");
 
     companion object {
         fun from(name: String?): ChannelKind = entries.firstOrNull { it.name == name } ?: UNKNOWN
@@ -35,6 +35,15 @@ data class Channel(
             verified && latencyMs >= 0 -> "${latencyMs}ms"
             verified -> "可用"
             else -> "未验证"
+        }
+
+    val statusLabelEn: String
+        get() = when {
+            !enabled -> "Disabled"
+            failStreak >= 3 -> "Repeated failures"
+            verified && latencyMs >= 0 -> "${latencyMs}ms"
+            verified -> "Available"
+            else -> "Unverified"
         }
 
     fun toJson(): JSONObject = JSONObject()

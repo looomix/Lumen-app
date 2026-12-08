@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.lumen.network.MainActivity
 import com.lumen.network.R
+import com.lumen.network.ui.i18n.I18n
 import com.lumen.network.data.ChannelKind
 import com.lumen.network.data.ChannelStore
 import com.lumen.network.data.ConnState
@@ -256,7 +257,7 @@ class LumenVpnService : VpnService() {
         // Android 14+ 要求前台服务声明类型，并在 startForeground 时传入，
         // 否则会抛 MissingForegroundServiceTypeException 并导致服务被系统销毁。
         // 必须在做任何耗时工作之前先把通知挂上去。
-        if (!promoteToForeground("正在建立连接…")) {
+        if (!promoteToForeground(I18n.tr("正在建立连接…", "Connecting…"))) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -884,20 +885,20 @@ class LumenVpnService : VpnService() {
 
     private fun notificationText(): String = when {
         masqueUp -> buildString {
-            append("MASQUE ").append(liveProtocol.ifBlank { "auto" }).append(" · 全流量")
+            append("MASQUE ").append(liveProtocol.ifBlank { "auto" }).append(" · ").append(I18n.tr("全流量", "full tunnel"))
             val t = _tunnelTraffic.value
             if (t.upBytes + t.downBytes > 0) {
                 append(" · ↑").append(formatBytes(t.upBytes)).append(" ↓").append(formatBytes(t.downBytes))
             }
         }
         wgUp -> buildString {
-            append("WARP · WireGuard · 全流量")
+            append("WARP · WireGuard · ").append(I18n.tr("全流量", "full tunnel"))
             val t = _tunnelTraffic.value
             if (t.upBytes + t.downBytes > 0) {
                 append(" · ↑").append(formatBytes(t.upBytes)).append(" ↓").append(formatBytes(t.downBytes))
             }
         }
-        else -> "正在建立连接…"
+        else -> I18n.tr("正在建立连接…", "Connecting…")
     }
 
     /**

@@ -1,9 +1,9 @@
 package com.lumen.network.data
 
-enum class ThemeMode(val label: String) {
-    SYSTEM("跟随系统"),
-    DARK("深色"),
-    LIGHT("浅色");
+enum class ThemeMode(val label: String, val labelEn: String) {
+    SYSTEM("跟随系统", "System"),
+    DARK("深色", "Dark"),
+    LIGHT("浅色", "Light");
 
     companion object {
         fun from(name: String): ThemeMode = entries.firstOrNull { it.name == name } ?: DARK
@@ -15,11 +15,25 @@ enum class ThemeMode(val label: String) {
  * key 直接作为引擎 nativeStart 的 mode 传下去（engine 认 auto / h3 / h2 / wg），
  * WireGuard 也编进了同一个 Go 引擎，三条通道可同进程无缝切换。
  */
-enum class Protocol(val key: String, val label: String, val detail: String) {
-    AUTO("auto", "自动（H3 / H2 竞速）", "两条通道同时拨，先出首包者胜；都不通就自动切到 WireGuard"),
-    H3("h3", "MASQUE · HTTP/3", "UDP 443，延迟最低；网络封 UDP 时会失败"),
-    H2("h2", "MASQUE · HTTP/2", "TCP 443，几乎所有网络都放行，蜂窝下最稳"),
-    WG("wg", "WireGuard", "UDP 2408，内置同一引擎；前两条都不通时用它");
+enum class Protocol(
+    val key: String,
+    val label: String,
+    val labelEn: String,
+    val detail: String,
+    val detailEn: String
+) {
+    AUTO("auto", "自动（H3 / H2 竞速）", "Auto (H3 / H2 race)",
+        "两条通道同时拨，先出首包者胜；都不通就自动切到 WireGuard",
+        "Dial both at once; first to answer wins. Falls back to WireGuard."),
+    H3("h3", "MASQUE · HTTP/3", "MASQUE · HTTP/3",
+        "UDP 443，延迟最低；网络封 UDP 时会失败",
+        "UDP 443, lowest latency; fails when UDP is blocked."),
+    H2("h2", "MASQUE · HTTP/2", "MASQUE · HTTP/2",
+        "TCP 443，几乎所有网络都放行，蜂窝下最稳",
+        "TCP 443, allowed by almost every network; most stable on cellular."),
+    WG("wg", "WireGuard", "WireGuard",
+        "UDP 2408，内置同一引擎；前两条都不通时用它",
+        "UDP 2408 inside the same engine; used when the first two fail.");
 
     companion object {
         fun from(key: String): Protocol = entries.firstOrNull { it.key == key } ?: AUTO
@@ -60,6 +74,7 @@ data class AppEntry(val packageName: String, val label: String)
  * MTU 不交给用户：由引擎在握手时实测，之后只读展示。
  */
 data class LumenSettings(
+    val language: String = "system",
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val autoConnect: Boolean = false,
     val warpProfile: WarpProfile? = null,
@@ -134,10 +149,10 @@ data class WarpProfile(
     }
 }
 
-enum class ConnState(val label: String) {
-    IDLE("未连接"),
-    PREPARING("正在准备"),
-    CONNECTING("正在连接"),
-    CONNECTED("已连接"),
-    ERROR("连接失败")
+enum class ConnState(val label: String, val labelEn: String) {
+    IDLE("未连接", "Not connected"),
+    PREPARING("正在准备", "Preparing"),
+    CONNECTING("正在连接", "Connecting"),
+    CONNECTED("已连接", "Connected"),
+    ERROR("连接失败", "Connection failed")
 }

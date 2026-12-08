@@ -14,7 +14,7 @@ import java.net.URL
  * Cloudflare WARP 客户端：注册免费账号 → 拿到 WireGuard 密钥与地址 → 交给
  * 内置 Go 引擎（wireguard-go 已编进 liblumenengine）建立全流量隧道。
  *
- * 这是"装上就能访问境外站点"的关键：不依赖用户自备服务器。
+ * 这是"装上就能用"的关键：不依赖用户自备服务器。
  * 注册接口与 WARP 端点均使用 Cloudflare 官方公开接口，账号为免费类型。
  */
 object WarpClient {

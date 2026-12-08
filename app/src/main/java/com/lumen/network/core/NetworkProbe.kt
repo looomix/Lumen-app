@@ -13,8 +13,8 @@ import kotlin.math.sqrt
 
 /**
  * 网络探测与自检。
- * 延迟探测使用多个可达目标依次尝试（国内网络下单一境外站点容易被误判为 100% 丢包），
- * 自检项覆盖：基础网络、DNS 解析、境外站点、WARP 隧道。
+ * 延迟探测使用多个可达目标依次尝试（国内网络下单一远端目标容易被误判为 100% 丢包），
+ * 自检项覆盖：基础网络、DNS 解析、Google 可达性、WARP 隧道。
  */
 object NetworkProbe {
     private val LATENCY_TARGETS = listOf(

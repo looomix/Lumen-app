@@ -39,6 +39,7 @@ import com.lumen.network.ui.components.Segmented
 import com.lumen.network.ui.components.Sparkline
 import com.lumen.network.ui.components.StatChip
 import com.lumen.network.ui.components.TopBar
+import com.lumen.network.ui.i18n.tr
 import com.lumen.network.ui.theme.LocalLumenColors
 
 @Composable
@@ -47,9 +48,9 @@ fun ToolsScreen(vm: MainViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(20.dp))
-        TopBar("工具箱", "连接质量、网络自检与本地日志")
+        TopBar(tr("工具箱", "Tools"), tr("连接质量、网络自检与本地日志", "Connection quality, self-test and local logs"))
         Spacer(Modifier.height(14.dp))
-        Segmented(listOf("诊断", "日志"), tab, { tab = it }, Modifier.padding(horizontal = 20.dp))
+        Segmented(listOf(tr("诊断", "Diagnostics"), tr("日志", "Logs")), tab, { tab = it }, Modifier.padding(horizontal = 20.dp))
         Spacer(Modifier.height(14.dp))
         when (tab) {
             0 -> DiagnosticsTab(vm)
@@ -72,10 +73,13 @@ private fun DiagnosticsTab(vm: MainViewModel) {
         item {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("网络自检", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("网络自检", "Connectivity self-test"), color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "四项验证：基础网络、DNS 解析、境外站点、WARP 隧道。全部通过才说明这条通道真的能用。",
+                        tr(
+                            "四项验证：基础网络、DNS 解析、Google 可达性、WARP 隧道。全部通过才说明这条通道真的能用。",
+                            "Four checks: base network, DNS resolution, Google reachability, and the WARP tunnel. Only when all pass is the path actually usable."
+                        ),
                         color = c.textSub, fontSize = 11.sp
                     )
                     Spacer(Modifier.height(14.dp))
@@ -94,9 +98,9 @@ private fun DiagnosticsTab(vm: MainViewModel) {
                                 mark, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.width(20.dp)
                             )
-                            Text(item.name, color = c.text, fontSize = 13.sp, modifier = Modifier.width(104.dp))
+                            Text(tr(item.name, item.nameEn), color = c.text, fontSize = 13.sp, modifier = Modifier.width(104.dp))
                             Text(
-                                item.detail, color = color, fontSize = 11.sp,
+                                tr(item.detail, item.detailEn), color = color, fontSize = 11.sp,
                                 modifier = Modifier.weight(1f), maxLines = 2
                             )
                         }
@@ -109,7 +113,7 @@ private fun DiagnosticsTab(vm: MainViewModel) {
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            if (checking) "正在检测…" else "开始自检",
+                            if (checking) tr("正在检测…", "Checking…") else tr("开始自检", "Run self-test"),
                             color = c.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -119,13 +123,13 @@ private fun DiagnosticsTab(vm: MainViewModel) {
         item {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("网络质量", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("网络质量", "Network quality"), color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StatChip("延迟", if (q.latencyMs < 0) "—" else "${q.latencyMs}ms", c.success)
-                        StatChip("抖动", "${q.jitterMs}ms", c.primary)
-                        StatChip("丢包", "${q.lossPercent}%", c.warning)
-                        StatChip("下载", String.format("%.1fM", q.throughputMbps), c.tertiary)
+                        StatChip(tr("延迟", "Latency"), if (q.latencyMs < 0) "—" else "${q.latencyMs}ms", c.success)
+                        StatChip(tr("抖动", "Jitter"), "${q.jitterMs}ms", c.primary)
+                        StatChip(tr("丢包", "Loss"), "${q.lossPercent}%", c.warning)
+                        StatChip(tr("下载", "Download"), String.format(java.util.Locale.US, "%.1fM", q.throughputMbps), c.tertiary)
                     }
                     Spacer(Modifier.height(18.dp))
                     Sparkline(samples.map { it.value }, Modifier.fillMaxWidth().height(90.dp))
@@ -135,7 +139,7 @@ private fun DiagnosticsTab(vm: MainViewModel) {
                             .background(c.primary.copy(alpha = 0.2f)).clickable { vm.refreshQuality() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("重新检测", color = c.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("重新检测", "Refresh"), color = c.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -143,16 +147,16 @@ private fun DiagnosticsTab(vm: MainViewModel) {
         item {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("连接信息", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("连接信息", "Connection info"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(10.dp))
-                    InfoLine("当前出口 IP", ip)
+                    InfoLine(tr("当前出口 IP", "Current exit IP"), ip)
                     InfoLine(
-                        "隧道流量",
+                        tr("隧道流量", "Tunnel traffic"),
                         "↑${formatBytes(tunnel.upBytes)} ↓${formatBytes(tunnel.downBytes)}"
                     )
-                    InfoLine("数据面", "MASQUE H3 / H2 → WireGuard 兜底（Cloudflare）")
-                    InfoLine("检测方式", "本地加密探测，不上传数据")
-                    InfoLine("隐私承诺", "无分析、无遥测、日志本地脱敏")
+                    InfoLine(tr("数据面", "Data plane"), tr("MASQUE H3 / H2 → WireGuard 兜底（Cloudflare）", "MASQUE H3 / H2 → WireGuard fallback (Cloudflare)"))
+                    InfoLine(tr("检测方式", "Probe method"), tr("本地加密探测，不上传数据", "Local encrypted probes; no data uploaded"))
+                    InfoLine(tr("隐私承诺", "Privacy"), tr("无分析、无遥测、日志本地脱敏", "No analytics, no telemetry, logs redacted locally"))
                 }
             }
         }
@@ -177,18 +181,18 @@ private fun LogsTab(vm: MainViewModel) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${logs.size} 条本地日志", color = c.textSub, fontSize = 12.sp)
+                Text(tr("${logs.size} 条本地日志", "${logs.size} local log entries"), color = c.textSub, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "导出", color = c.primary, fontSize = 12.sp,
+                        tr("导出", "Export"), color = c.primary, fontSize = 12.sp,
                         modifier = Modifier.clickable { vm.shareLogs(context) }
                     )
                     Spacer(Modifier.width(16.dp))
-                    Text("清空", color = c.primary, fontSize = 12.sp, modifier = Modifier.clickable { vm.clearLogs() })
+                    Text(tr("清空", "Clear"), color = c.primary, fontSize = 12.sp, modifier = Modifier.clickable { vm.clearLogs() })
                 }
             }
         }
-        if (logs.isEmpty()) item { EmptyHint("暂无日志。连接后会显示脱敏后的运行状态。") }
+        if (logs.isEmpty()) item { EmptyHint(tr("暂无日志。连接后会显示脱敏后的运行状态。", "No logs yet. Redacted runtime status appears after connecting.")) }
         items(logs, key = { it.id }) { log ->
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
