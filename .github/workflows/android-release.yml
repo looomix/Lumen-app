@@ -22,21 +22,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Engine .so files are not stored in the app repository: prebuilt artifacts are fetched from
-      # lumen-engine releases. This keeps the app repository source-only, small, easy to review and
-      # free of source/binary mismatches.
-      - name: Fetch prebuilt engine libs
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ENGINE_TAG: ${{ vars.LUMEN_ENGINE_TAG }}
-        run: |
-          TAG="${ENGINE_TAG:-v0.3.0}"
-          gh release download "$TAG" --repo looomix/lumen-engine --pattern '*.so' --dir /tmp/engine
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            mkdir -p "app/src/main/jniLibs/$abi"
-            cp "/tmp/engine/liblumenengine-$abi.so" "app/src/main/jniLibs/$abi/liblumenengine.so"
-          done
-
+      # Prebuilt liblumenengine.so files for all three ABIs are tracked in app/src/main/jniLibs,
+      # and their Go source lives in engine/. No external engine repository is required.
       - name: Restore keystore
         env:
           KS: ${{ secrets.LUMEN_KEYSTORE_BASE64 }}

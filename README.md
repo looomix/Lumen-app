@@ -1,4 +1,37 @@
-# Lumen
+<p align="center">
+  <img src="assets/lumen-logo.png" alt="Lumen logo" width="132" height="132">
+</p>
+
+<h1 align="center">Lumen</h1>
+
+<p align="center">
+  <strong>A quieter way onto the open internet.</strong><br>
+  Cloudflare WARP client for Android and Windows desktop<br>
+  MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 languages · 9 skins
+</p>
+
+<p align="center">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
+  <img alt="Version: 1.6.0" src="https://img.shields.io/badge/version-1.6.0-orange.svg">
+  <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
+</p>
+
+<p align="center">
+  <b>English</b> |
+  <a href="README.zh-CN.md">简体中文</a> |
+  <a href="README.zh-TW.md">繁體中文</a> |
+  <a href="README.fr.md">Français</a> |
+  <a href="README.de.md">Deutsch</a> |
+  <a href="README.es.md">Español</a> |
+  <a href="README.pt.md">Português</a> |
+  <a href="README.ja.md">日本語</a> |
+  <a href="README.ko.md">한국어</a> |
+  <a href="README.ru.md">Русский</a> |
+  <a href="README.hi.md">हिन्दी</a>
+</p>
+
+---
 
 Lumen is an open-source Cloudflare WARP client for **Android** and **Windows desktop**. It forwards
 device traffic to Cloudflare's WARP egress over MASQUE (HTTP/3 and HTTP/2) or WireGuard, using
