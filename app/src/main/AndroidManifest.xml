@@ -39,7 +39,7 @@
             android:permission="android.permission.BIND_VPN_SERVICE">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_REASON"
-                android:value="用户主动开启的 WARP 全流量隧道需要持续运行，以便在后台维持加密连接与断线重连。" />
+                android:value="A user-initiated full-tunnel WARP connection must keep running in the background to maintain the encrypted link and reconnect after network changes." />
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>

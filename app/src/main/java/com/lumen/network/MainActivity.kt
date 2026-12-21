@@ -118,17 +118,11 @@ class MainActivity : ComponentActivity() {
 
 private data class Tab(val route: String, val icon: ImageVector, val label: String)
 
-/**
- * 首次启动的免责声明闸门：不同意就不进主界面。
- *
- * 放在 MainActivity 而不是某个页面，是为了保证「用户一定看见过」，
- * 而不是藏在设置页第 5 屏、连接之后才可能被翻到。
- */
 @Composable
 private fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDecline,
-        title = { Text(tr("使用前请阅读", "Please read before use"), fontSize = 16.sp) },
+        title = { Text(tr("Please read before use"), fontSize = 16.sp) },
         text = {
             Column(
                 Modifier
@@ -136,59 +130,32 @@ private fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    tr(
-                        "Lumen 是开源的 Cloudflare WARP 客户端，只负责把本机流量转发到 Cloudflare 的出口，" +
-                            "不提供、不运营任何代理服务或网络接入服务。",
-                        "Lumen is an open-source Cloudflare WARP client. It only forwards local traffic to " +
-                            "Cloudflare's WARP egress; it does not provide or operate any proxy or network access service."
-                    ),
+                    tr("Lumen is an open-source Cloudflare WARP client. It only forwards local traffic to Cloudflare's WARP egress; it does not provide or operate any proxy or network access service."),
                     fontSize = 13.sp
                 )
                 Text(
-                    tr(
-                        "\n请确认：你仅在遵守所在地法律法规、运营商条款与 Cloudflare 服务条款的前提下使用本软件；" +
-                            "不将其用于任何违法用途；因使用本软件产生的一切后果由你自行承担。",
-                        "\nBy continuing, you confirm that you will use this software only in compliance with " +
-                            "applicable laws, your carrier's terms, and Cloudflare's terms of service; you will not " +
-                            "use it for any unlawful purpose; and you accept all consequences of using it."
-                    ),
+                    tr("\nBy continuing, you confirm that you will use this software only in compliance with applicable laws, your carrier's terms, and Cloudflare's terms of service; you will not use it for any unlawful purpose; and you accept all consequences of using it."),
                     fontSize = 13.sp
                 )
                 Text(
-                    tr(
-                        "\n软件按“现状”提供，不附带任何明示或暗示的担保，包括但不限于可用性、特定用途适用性与不侵权担保。" +
-                            "作者不对连接中断、数据损失或第三方服务变更负责。",
-                        "\nThe software is provided \"AS IS\", without any express or implied warranty, including " +
-                            "merCHANTABILITY, fitness for a particular purpose, and non-infringement. The authors are " +
-                            "not liable for connection interruptions, data loss, or changes to third-party services."
-                    ),
+                    tr("\nThe software is provided \"AS IS\", without any express or implied warranty, including merCHANTABILITY, fitness for a particular purpose, and non-infringement. The authors are not liable for connection interruptions, data loss, or changes to third-party services."),
                     fontSize = 13.sp
                 )
                 Text(
-                    tr(
-                        "\n本软件不收集分析数据、不接第三方 SDK；日志只保存在本机内存并在写入前脱敏。" +
-                            "完整条款见项目 README 的「免责声明」章节。",
-                        "\nThis app collects no analytics and bundles no third-party SDKs. Logs stay in local memory " +
-                            "and are redacted before writing. See the Disclaimer section in the project README for the full terms."
-                    ),
+                    tr("\nThis app collects no analytics and bundles no third-party SDKs. Logs stay in local memory and are redacted before writing. See the Disclaimer section in the project README for the full terms."),
                     fontSize = 13.sp
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = onAccept) { Text(tr("我已阅读并同意", "I have read and agree")) }
+            TextButton(onClick = onAccept) { Text(tr("I have read and agree")) }
         },
         dismissButton = {
-            TextButton(onClick = onDecline) { Text(tr("不同意并退出", "Disagree and exit")) }
+            TextButton(onClick = onDecline) { Text(tr("Disagree and exit")) }
         }
     )
 }
 
-/**
- * 页面切换使用单一的 tab 状态，而不是导航回退栈：
- * 任何页面点底栏都会直接落到目标页，不存在"点了没反应"的可能；
- * 系统返回键在非首页时也会先回到首页。
- */
 @Composable
 private fun AppContent(vm: MainViewModel, snackbar: SnackbarHostState) {
     val c = LocalLumenColors.current
@@ -199,9 +166,9 @@ private fun AppContent(vm: MainViewModel, snackbar: SnackbarHostState) {
     }
 
     val tabs = listOf(
-        Tab("home", Icons.Filled.Home, tr("首页", "Home")),
-        Tab("tools", Icons.Filled.Build, tr("工具", "Tools")),
-        Tab("settings", Icons.Filled.Settings, tr("设置", "Settings"))
+        Tab("home", Icons.Filled.Home, tr("Home")),
+        Tab("tools", Icons.Filled.Build, tr("Tools")),
+        Tab("settings", Icons.Filled.Settings, tr("Settings"))
     )
 
     Scaffold(

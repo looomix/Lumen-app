@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
-# 构建 mihomo 内核 AAR（可选步骤）。
+# Build the mihomo core AAR (optional, deprecated Android path).
 #
-# 依赖：Go >= 1.21、gomobile、Android NDK r26+、ANDROID_HOME 已配置。
-# 产出：app/libs/mihomo.aar
+# Requirements: Go >= 1.21, gomobile, Android NDK r26+, ANDROID_HOME configured.
+# Output: app/libs/mihomo.aar
 #
-# 说明：mihomo 主仓不直接提供 gomobile 入口，社区通行做法是基于其 core 包
-# 加一层 mobile 包装（可参考 ClashMetaForAndroid 的 libcore 模块）。
-# 本脚本只负责「检查环境 + 调用 gomobile + 落位 + 提示下一步」。
+# Note: the mihomo repository does not ship a gomobile entry point. The common community approach
+# is a thin mobile wrapper around its core package (see the libcore module of ClashMetaForAndroid).
+# This script only checks the environment, invokes gomobile, places the artifact and prints the
+# next steps.
+#
+# The Android app now ships the Go engine as liblumenengine.so; this script is kept for reference
+# only. The Windows desktop build uses the prebuilt mihomo.exe under desktop/dist/cores.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE_REPO="${1:-}"
 
-echo "== Lumen 内核构建 =="
+echo "== Lumen core build =="
 
-command -v go >/dev/null 2>&1 || { echo "缺少 go，请安装 Go 1.21+"; exit 1; }
-command -v gomobile >/dev/null 2>&1 || { echo "缺少 gomobile：go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init"; exit 1; }
-[ -n "${ANDROID_HOME:-}" ] || { echo "缺少 ANDROID_HOME，请指向 Android SDK"; exit 1; }
+command -v go >/dev/null 2>&1 || { echo "go not found, please install Go 1.21+"; exit 1; }
+command -v gomobile >/dev/null 2>&1 || { echo "gomobile not found: go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init"; exit 1; }
+[ -n "${ANDROID_HOME:-}" ] || { echo "ANDROID_HOME is not set, point it to the Android SDK"; exit 1; }
 
 if [ -z "$CORE_REPO" ]; then
-  echo "用法：tools/build-core.sh /path/to/mihomo-mobile-wrapper"
-  echo "  需要一个含 mobile 包的包装工程（对外暴露 start/stop/isRunning/version）。"
+  echo "Usage: tools/build-core.sh /path/to/mihomo-mobile-wrapper"
+  echo "  Needs a wrapper project with a mobile package (start/stop/isRunning/version)."
   exit 1
 fi
 
@@ -36,9 +40,9 @@ mkdir -p "$ROOT/app/libs"
     ./mobile
 )
 
-echo "已生成：app/libs/mihomo.aar"
-echo "下一步："
-echo "  1) app/build.gradle.kts 加 implementation(files(\"libs/mihomo.aar\"))"
-echo "  2) 把 tools/GeneratedCoreBridge.kt.template 复制到"
-echo "     app/src/main/java/com/lumen/network/core/engine/GeneratedCoreBridge.kt 并补全入口"
+echo "Generated: app/libs/mihomo.aar"
+echo "Next steps:"
+echo "  1) add implementation(files(\"libs/mihomo.aar\")) to app/build.gradle.kts"
+echo "  2) copy tools/GeneratedCoreBridge.kt.template to"
+echo "     app/src/main/java/com/lumen/network/core/engine/GeneratedCoreBridge.kt and fill in the entry points"
 echo "  3) ./gradlew :app:assembleDebug"

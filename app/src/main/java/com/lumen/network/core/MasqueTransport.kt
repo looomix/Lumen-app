@@ -6,10 +6,6 @@ import java.net.DatagramSocket
 import java.net.Socket
 import org.json.JSONObject
 
-/**
- * MASQUE 档案（由 Go 引擎注册得到，与 WG 档案互不相干：
- * MASQUE 要求 secp256r1 密钥，WG 要求 curve25519，Cloudflare 不允许一台设备两种密钥）。
- */
 data class MasqueProfile(
     val deviceId: String,
     val v4: String,
@@ -35,14 +31,6 @@ data class MasqueProfile(
     }
 }
 
-/**
- * 一条 MASQUE 隧道要用的两个传输 socket，都已 protect 到物理网络。
- *
- * 关键变化（1.5.0）：TCP socket 只创建、不预连。
- * 上一版在这里把 TCP 钉死在 162.159.198.2:443，导致引擎的 H2 入口池再宽也只有
- * 一个能用的组合。现在由 Go 引擎在 dup 出来的 fd 上做非阻塞 connect，
- * 想连 199.2:8443 就连 199.2:8443，而 socket 依然受 VpnService 保护。
- */
 class MasqueTransport(
     private val udpSocket: DatagramSocket?,
     private val udpPfd: ParcelFileDescriptor?,
@@ -54,7 +42,7 @@ class MasqueTransport(
     val tcpFd: Int get() = tcpPfd?.fd ?: -1
 
     override fun close() {
-        // 先解 PFD 再关 socket：反过来会让 PFD 持有失效 fd
+
         runCatching { udpPfd?.close() }
         runCatching { tcpPfd?.close() }
         runCatching { udpSocket?.close() }
@@ -62,14 +50,7 @@ class MasqueTransport(
     }
 
     companion object {
-        /**
-         * 建一条（或两条）受保护的传输 socket。
-         *
-         * 两个 socket 都是「有就用、没有也能继续」：
-         * UDP 建不起来还有 TCP（H2），TCP 拨不通还有 UDP（H3）。
-         *
-         * @param wantTcp 只有可能用到 H2 时才值得准备 TCP（mode=h3 时省掉）
-         */
+
         fun open(service: VpnService, wantTcp: Boolean = true): MasqueTransport? {
             var udp: DatagramSocket? = null
             var udpPfd: ParcelFileDescriptor? = null
@@ -87,7 +68,7 @@ class MasqueTransport(
             }
 
             if (wantTcp) runCatching {
-                // 只创建、不 connect：目标入口由引擎决定。
+
                 val s = Socket()
                 s.tcpNoDelay = true
                 if (service.protect(s)) {

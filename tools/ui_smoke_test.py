@@ -4,6 +4,9 @@
 Walks every screen, taps key controls (including the VPN power button),
 dumps the view hierarchy and screenshots, and fails if any FATAL EXCEPTION
 or ANR appears in logcat. Works on a real device or an emulator.
+
+The default UI language is English; the bottom navigation labels used to locate
+tabs are therefore the English strings "Home", "Tools" and "Settings".
 """
 import os
 import re
@@ -66,16 +69,10 @@ def tap(x, y):
 
 def screenshot(tag):
     path = os.path.join(OUT, f"screen-{tag}.png")
-    adb("exec-out", "screencap", "-p")
     import subprocess
     with open(path, "wb") as f:
         subprocess.run([ADB, "exec-out", "screencap", "-p"], stdout=f, stderr=subprocess.DEVNULL)
     return path
-
-
-def logcat_since(marker_file, extra=""):
-    adb("logcat", "-d", "-v", "threadtime", "-s", "AndroidRuntime:E", "ActivityManager:I",
-        "*:F", "*:E", " > " + marker_file)
 
 
 def get_logcat():
@@ -112,16 +109,13 @@ def main():
     adb("shell", "am", "start", "-n", PKG + "/" + PKG + ".MainActivity")
     time.sleep(3)
 
-    # Grant notifications if prompted, and accept VPN permission automatically
-    # by dismissing any system dialog we can see with a permissive tap.
-    pages = ["home", "nodes", "profiles", "tools", "settings"]
-    labels = {"home": "首页", "nodes": "节点", "profiles": "场景", "tools": "工具", "settings": "设置"}
+    pages = ["home", "tools", "settings"]
+    labels = {"home": "Home", "tools": "Tools", "settings": "Settings"}
     report = []
 
     for page in pages:
         xml = dump_ui(page)
         nodes = clickable_nodes(xml)
-        # find the bottom-nav tab by its Chinese label
         target = next((n for n in nodes if labels[page] in n[0]), None)
         if target and page != "home":
             tap(target[1], target[2])
@@ -131,17 +125,16 @@ def main():
         nodes = clickable_nodes(xml)
         report.append(f"{page}: {len(nodes)} clickable controls")
 
-    # Exercise the power button on home (previously crashed)
+    # Exercise the power button on home
     log("exercising power button on home")
     xml = dump_ui("home-pre-power")
     nodes = clickable_nodes(xml)
-    target = next((n for n in nodes if "首页" in n[0]), None)
+    target = next((n for n in nodes if "Home" in n[0]), None)
     if target:
         tap(target[1], target[2])
         time.sleep(1)
     xml = dump_ui("home-power")
-    # The power toggle is the prominent control; tap nodes with empty label
-    # near the top half, which is where the orb lives.
+    # The power orb lives in the upper half of the home screen.
     power = next((n for n in clickable_nodes(xml) if n[1] > 100 and n[2] < 1100), None)
     if power:
         tap(power[1], power[2])
@@ -149,18 +142,17 @@ def main():
     screenshot("home-after-power")
     dump_ui("home-after-power")
 
-    # Open the app-picker sub-screen from settings
+    # Open the per-app picker from settings
     log("opening app picker")
     xml = dump_ui("settings-for-apps")
-    # navigate back to settings first
     nodes = clickable_nodes(xml)
-    target = next((n for n in nodes if "设置" in n[0]), None)
+    target = next((n for n in nodes if "Settings" in n[0]), None)
     if target:
         tap(target[1], target[2])
         time.sleep(1)
     xml = dump_ui("settings2")
     nodes = clickable_nodes(xml)
-    picker = next((n for n in nodes if "分应用" in n[0] or "应用" in n[0]), None)
+    picker = next((n for n in nodes if "Per-app" in n[0] or "apps" in n[0]), None)
     if picker:
         tap(picker[1], picker[2])
         time.sleep(1.5)

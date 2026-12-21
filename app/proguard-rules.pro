@@ -1,44 +1,46 @@
 # ---------------------------------------------------------------------------
-# Lumen 1.5.1 · R8 规则
+# Lumen 1.6.0 - R8 rules
 #
-# 三类东西必须原样保留，否则 release 包会「装得上、一连就崩」：
-#   1. JNI 类：native 方法的符号名是 Java_com_lumen_network_core_GoEngine_nativeXxx，
-#      类名或方法名被混淆，System.loadLibrary 之后一次调用就 UnsatisfiedLinkError。
-#   2. 系统按名字实例化的组件：VpnService / TileService / Receiver / Activity。
-#   3. 数据层：JSON 按字段名取值。
+# Three categories must be kept verbatim, otherwise the release build installs
+# but crashes on the first call:
+#   1. JNI classes: native method symbols are Java_com_lumen_network_core_GoEngine_nativeXxx;
+#      if class or method names are obfuscated, the first call after System.loadLibrary
+#      throws UnsatisfiedLinkError.
+#   2. Components instantiated by name by the system: VpnService / TileService / Receiver / Activity.
+#   3. Data layer: JSON is read by field names.
 # ---------------------------------------------------------------------------
 
 -keepattributes Signature,InnerClasses,EnclosingMethod
 -keepattributes *Annotation*
 -keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 
-# JNI：Go 引擎门面
+# JNI: Go engine facade
 -keep class com.lumen.network.core.GoEngine {
     native <methods>;
     *;
 }
 -keepnames class com.lumen.network.core.GoEngine
 
-# Application 子类：Manifest 里 android:name=".LumenApp"
+# Application subclass referenced as android:name=".LumenApp" in the manifest
 -keep class com.lumen.network.LumenApp { *; }
 
-# 系统组件（Manifest 里按类名启动）
+# System components started by class name from the manifest
 -keep class com.lumen.network.MainActivity { *; }
 -keep class com.lumen.network.core.LumenVpnService { *; }
 -keep class com.lumen.network.core.LumenTileService { *; }
 -keep class com.lumen.network.core.BootReceiver { *; }
 
-# 数据层：JSON 反射与 DataStore 序列化按字段名取值
+# Data layer: JSON reflection and DataStore serialization use field names
 -keep class com.lumen.network.data.** { *; }
 -keepclassmembers class com.lumen.network.data.** { *; }
 
-# 协程 / DataStore / Compose 的常规豁免
+# Standard exemptions for coroutines / DataStore / Compose
 -dontwarn kotlinx.coroutines.**
 -dontwarn androidx.datastore.**
 -dontwarn org.jetbrains.annotations.**
 -dontwarn javax.annotation.**
 
-# 去掉 release 包里不该出现的日志（保留 ERROR/WARN 级别的现场信息）
+# Strip verbose logging from release builds (keep ERROR/WARN context)
 -assumenosideeffects class android.util.Log {
     public static int d(...);
     public static int v(...);

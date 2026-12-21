@@ -164,7 +164,7 @@ fun StatusOrb(
             ) {
                 Icon(
                     Icons.Filled.PowerSettingsNew,
-                    contentDescription = tr("连接开关", "Connection toggle"),
+                    contentDescription = tr("Connection toggle"),
                     tint = if (connected) c.success else c.primary,
                     modifier = Modifier.size(44.dp)
                 )

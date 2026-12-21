@@ -1,6 +1,7 @@
 package com.lumen.network.core
 
 import com.lumen.network.data.Keys
+import com.lumen.network.ui.i18n.I18n
 import com.lumen.network.data.SettingsStore
 import com.lumen.network.data.WarpProfile
 import org.json.JSONObject
@@ -10,13 +11,6 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * Cloudflare WARP 客户端：注册免费账号 → 拿到 WireGuard 密钥与地址 → 交给
- * 内置 Go 引擎（wireguard-go 已编进 liblumenengine）建立全流量隧道。
- *
- * 这是"装上就能用"的关键：不依赖用户自备服务器。
- * 注册接口与 WARP 端点均使用 Cloudflare 官方公开接口，账号为免费类型。
- */
 object WarpClient {
 
     private const val REG = "https://api.cloudflareclient.com/v0a2158/reg"
@@ -24,7 +18,7 @@ object WarpClient {
     private const val CF_VERSION = "a-6.10-2158"
     const val DEFAULT_ENDPOINT = "engage.cloudflareclient.com:2408"
 
-    /** 已有可用配置就复用，否则注册一个新账号并持久化。 */
+
     suspend fun ensureProfile(
         existing: WarpProfile?,
         store: SettingsStore,
@@ -37,9 +31,9 @@ object WarpClient {
     }
 
     fun register(log: (String, String, String) -> Unit = { _, _, _ -> }): WarpProfile {
-        // 密钥对由 Go 引擎生成（X25519）：wireguard-android 的 KeyPair 随 libwg-go 一起删掉了，
-        // 而 Android 自带的 JCE 在 API 33 之前没有 X25519。
-        val pair = GoEngine.keyPair() ?: throw IllegalStateException("无法生成 WireGuard 密钥对")
+
+        
+        val pair = GoEngine.keyPair() ?: throw IllegalStateException(I18n.tr("Cannot generate WireGuard key pair"))
         val body = JSONObject()
             .put("key", pair.second)
             .put("install_id", "")
@@ -49,11 +43,11 @@ object WarpClient {
             .put("type", "Android")
             .put("locale", "en_US")
 
-        log("INFO", "WARP", "正在注册 WARP 账号…")
+        log("INFO", "WARP", "Registering WARP account…")
         val raw = http("POST", REG, body.toString(), null)
         val res = JSONObject(raw)
         if (!res.optBoolean("success", true)) {
-            throw IllegalStateException("注册被拒绝：${res.optJSONArray("errors")?.toString().orEmpty().take(160)}")
+            throw IllegalStateException(I18n.trf("Registration rejected: %s", res.optJSONArray("errors")?.toString().orEmpty().take(160)))
         }
         val id = res.optString("id")
         val token = res.optString("token")
@@ -67,16 +61,16 @@ object WarpClient {
             .ifBlank { DEFAULT_ENDPOINT }
 
         if (v4.isBlank() || peerKey.isBlank()) {
-            log("ERROR", "WARP", "配置字段缺失：addresses=$addresses peer=$peer")
-            throw IllegalStateException("WARP 注册返回内容不完整")
+            log("ERROR", "WARP", "Missing config fields: addresses=$addresses peer=$peer")
+            throw IllegalStateException(I18n.tr("Incomplete response from WARP registration"))
         }
 
-        // 免费账号默认 warp_enabled=false，需要显式开启才会走 WARP 出口。
+
         try {
             http("PATCH", "$REG/$id", JSONObject().put("warp_enabled", true).toString(), token)
-            log("INFO", "WARP", "已启用免费 WARP 出口")
+            log("INFO", "WARP", "Free WARP egress enabled")
         } catch (e: Exception) {
-            log("WARN", "WARP", "启用 WARP 失败，仍尝试连接：${e.message ?: e.javaClass.simpleName}")
+            log("WARN", "WARP", "Enabling WARP failed, still trying to connect: ${e.message ?: e.javaClass.simpleName}")
         }
 
         val profile = WarpProfile(
@@ -88,11 +82,11 @@ object WarpClient {
             peerPublicKey = peerKey,
             endpoint = endpoint
         )
-        log("INFO", "WARP", "账号就绪 · 地址 $v4 · 端点 $endpoint")
+        log("INFO", "WARP", "Account ready · address $v4 · endpoint $endpoint")
         return profile
     }
 
-    /** 不同客户端/版本返回的 addresses 可能是数组，也可能是字符串，两种都接受。 */
+
     private fun firstAddress(obj: JSONObject, key: String): String {
         val value = obj.opt(key) ?: return ""
         return when (value) {

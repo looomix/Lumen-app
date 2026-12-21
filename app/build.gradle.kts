@@ -13,12 +13,12 @@ android {
         applicationId = "com.lumen.network"
         minSdk = 24
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.5.1"
+        versionCode = 24
+        versionName = "1.6.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
-    // 按 ABI 产出独立包 + 一个通用包，方便不同设备选择最小安装包。
+    // Produce per-ABI APKs plus one universal APK so every device can pick the smallest package.
     splits {
         abi {
             isEnable = true
@@ -28,10 +28,10 @@ android {
         }
     }
 
-    // 发布签名：口令优先从环境变量读（CI/本地 shell 注入，不会落盘明文）；
-    // 没有环境变量时回落到项目根的 keystore.properties（已在 .gitignore 里）。
-    // 只有 keystore 文件真的存在才启用签名，否则 assembleRelease 产出未签名包，
-    // 不会在 CI 里卡在 validateSigningRelease。
+    // Release signing: passwords come from environment variables first (CI / local shell, never on disk);
+    // without them we fall back to keystore.properties in the project root (already in .gitignore).
+    // Signing is only enabled when the keystore file really exists, otherwise assembleRelease emits an
+    // unsigned APK and CI does not get stuck on validateSigningRelease.
     val keystoreProps = rootProject.file("keystore.properties")
     val props = Properties().apply {
         if (keystoreProps.exists()) keystoreProps.inputStream().use { load(it) }
@@ -55,7 +55,8 @@ android {
 
     buildTypes {
         release {
-            // R8：压缩 + 混淆 + 资源裁剪。JNI 门面、Manifest 组件与 JSON 数据类靠 proguard-rules.pro 保命。
+            // R8: shrink, obfuscate and strip resources. JNI facades, manifest components and JSON data
+            // classes are kept alive by proguard-rules.pro.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -94,9 +95,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
 
-    // 注意：不要再加回 com.wireguard.android:tunnel。
-    // WireGuard 已经编进 liblumenengine.so，两者各带一套 Go 运行时，同进程会抢
-    // SIGSEGV 处理器并必定 signal 11；依赖里留着它只会白占 8 MB 并埋回这颗雷。
+    // Do NOT add com.wireguard.android:tunnel back. WireGuard is compiled into liblumenengine.so, which
+    // already carries its own Go runtime; two Go runtimes in one process fight over the SIGSEGV handler
+    // and crash with signal 11. Keeping that dependency would only waste 8 MB and reintroduce the bug.
 
     val composeBom = platform("androidx.compose:compose-bom:2024.09.02")
     implementation(composeBom)
@@ -109,4 +110,3 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
-

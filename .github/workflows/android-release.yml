@@ -11,8 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Windows 上提交的仓库常常丢掉 gradlew 的可执行位，直接 ./gradlew 会
-      # Permission denied（exit 126）。这里显式补一次，别依赖 git 文件模式。
+      # Repositories committed from Windows often lose the executable bit on gradlew, and
+      # ./gradlew then fails with Permission denied (exit 126). Restore it explicitly instead of
+      # relying on git file modes.
       - name: Make gradlew executable
         run: chmod +x gradlew
 
@@ -21,8 +22,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 引擎 .so 不随 App 仓库走：从 lumen-engine 的 release 里取预编译产物。
-      # 这样 App 仓库只有源码，体积小、review 干净，也不会出现「源码与二进制不一致」。
+      # Engine .so files are not stored in the app repository: prebuilt artifacts are fetched from
+      # lumen-engine releases. This keeps the app repository source-only, small, easy to review and
+      # free of source/binary mismatches.
       - name: Fetch prebuilt engine libs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

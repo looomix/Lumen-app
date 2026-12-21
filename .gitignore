@@ -9,8 +9,13 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# 签名材料：绝不入库
+# Signing material: never commit
 keystore.properties
 signing/
 *.jks
 *.keystore
+
+# Build outputs / local toolchain
+desktop/dist/
+dist/
+*.log

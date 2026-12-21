@@ -6,6 +6,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.lumen.network.data.ConnState
+import com.lumen.network.ui.i18n.I18n
 
 @TargetApi(Build.VERSION_CODES.N)
 class LumenTileService : TileService() {
@@ -24,7 +25,7 @@ class LumenTileService : TileService() {
             } else if (LumenVpnService.prepareIntent(this) == null) {
                 LumenVpnService.start(this)
             } else {
-                // 还没授权：跳应用去弹系统授权框。
+
                 val open = Intent(this, com.lumen.network.MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -47,7 +48,7 @@ class LumenTileService : TileService() {
         val tile = qsTile ?: return
         val connected = LumenVpnService.state.value == ConnState.CONNECTED
         tile.state = if (connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = if (connected) "Lumen 已连接" else "Lumen 隐私网络"
+        tile.label = if (connected) I18n.tr("Lumen connected") else I18n.tr("Lumen privacy network")
         tile.updateTile()
     }
 }

@@ -48,14 +48,10 @@ import com.lumen.network.ui.components.SwitchRow
 import com.lumen.network.ui.components.TopBar
 import com.lumen.network.ui.i18n.AppLanguage
 import com.lumen.network.ui.i18n.tr
+import com.lumen.network.ui.i18n.trf
 import com.lumen.network.ui.theme.LocalLumenColors
 import kotlinx.coroutines.launch
 
-/**
- * 设置页：外观、连接、连接协议、出口与分流（测速 / DNS / 分应用）、WARP 账号、关于。
- *
- * 所有开关都直接作用在数据面上，不存在「调了也不生效」的占位项。
- */
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
     val c = LocalLumenColors.current
@@ -68,27 +64,25 @@ fun SettingsScreen(vm: MainViewModel) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(20.dp))
-            TopBar(tr("设置", "Settings"), tr("外观、语言、连接协议与 Cloudflare 账号", "Appearance, language, protocol and Cloudflare account"))
+            TopBar(tr("Settings"), tr("Appearance, language, protocol and Cloudflare account"))
             Spacer(Modifier.height(14.dp))
 
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
-                            Text(tr("语言", "Language"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr("Language"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(12.dp))
-                            Segmented(
-                                listOf(
-                                    tr("跟随系统", "System"),
-                                    "中文",
-                                    "English"
-                                ),
-                                AppLanguage.entries.indexOf(AppLanguage.from(s.language)),
-                                { scope.launch { vm.update(Keys.language, AppLanguage.entries[it].key) } }
+                            Dropdown(
+                                current = AppLanguage.from(s.language).key,
+                                options = AppLanguage.entries.map { lang ->
+                                    lang.key to if (lang == AppLanguage.SYSTEM) tr("Follow system") else lang.endonym
+                                },
+                                onPick = { scope.launch { vm.update(Keys.language, it) } }
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                tr("切换后立即生效，无需重启。", "Applied immediately, no restart needed."),
+                                tr("Applied immediately, no restart needed."),
                                 color = c.textSub, fontSize = 11.sp
                             )
                         }
@@ -97,31 +91,30 @@ fun SettingsScreen(vm: MainViewModel) {
                 item {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
-                            Text(tr("外观", "Appearance"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr("Appearance"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(12.dp))
-                            Segmented(ThemeMode.entries.map { tr(it.label, it.labelEn) }, ThemeMode.entries.indexOf(s.theme), {
-                                scope.launch { vm.update(Keys.theme, ThemeMode.entries[it].name) }
-                            })
+                            Dropdown(
+                                current = s.theme.name,
+                                options = ThemeMode.entries.map { it.name to tr(it.label) },
+                                onPick = { scope.launch { vm.update(Keys.theme, it) } }
+                            )
                         }
                     }
                 }
                 item {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
-                            Text(tr("连接", "Connection"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr("Connection"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(6.dp))
                             SwitchRow(
-                                title = tr("开机自动连接", "Auto-connect on boot"),
-                                subtitle = tr("开机或应用重启后自动拉起 WARP", "Start WARP automatically after boot or app restart"),
+                                title = tr("Auto-connect on boot"),
+                                subtitle = tr("Start WARP automatically after boot or app restart"),
                                 checked = s.autoConnect,
                                 onCheckedChange = { scope.launch { vm.update(Keys.autoConnect, it) } }
                             )
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                tr(
-                                    "出口入口按实测延迟排序，DNS 与分应用在下方「出口与分流」里调整。",
-                                    "Endpoints are ordered by measured latency. DNS and per-app routing are under Egress & split."
-                                ),
+                                tr("Endpoints are ordered by measured latency. DNS and per-app routing are under Egress & split."),
                                 color = c.textSub, fontSize = 11.sp
                             )
                         }
@@ -131,17 +124,14 @@ fun SettingsScreen(vm: MainViewModel) {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(tr("连接协议", "Protocol"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text(tr("切换将重连", "Switching reconnects"), color = c.textSub, fontSize = 11.sp)
+                                Text(tr("Protocol"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(tr("Switching reconnects"), color = c.textSub, fontSize = 11.sp)
                             }
                             Spacer(Modifier.height(12.dp))
                             ProtocolPicker(s.protocolMode) { scope.launch { vm.applyProtocol(it.key) } }
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                tr(
-                                    "自动：H3 与 H2 同时拨，先出首包者胜；两条都失败会在同一进程里直接换成 WireGuard，不需要重开应用。手动选某条时只拨那一条。",
-                                    "Auto: H3 and H2 are dialed together; the first to answer wins. If both fail, WireGuard is tried in the same process without restarting the app. Manual mode dials only the selected channel."
-                                ),
+                                tr("Auto: H3 and H2 are dialed together; the first to answer wins. If both fail, WireGuard is tried in the same process without restarting the app. Manual mode dials only the selected channel."),
                                 color = c.textSub, fontSize = 11.sp
                             )
                         }
@@ -151,13 +141,13 @@ fun SettingsScreen(vm: MainViewModel) {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(tr("出口与分流", "Egress & split"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text(tr("重连后生效", "Applies after reconnect"), color = c.textSub, fontSize = 11.sp)
+                                Text(tr("Egress & split"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(tr("Applies after reconnect"), color = c.textSub, fontSize = 11.sp)
                             }
                             Spacer(Modifier.height(6.dp))
                             SwitchRow(
-                                title = tr("连接前测速", "Probe before connect"),
-                                subtitle = tr("先探 4–8 个入口，按真实握手延迟排序，再决定从哪个入口拨", "Probe 4–8 endpoints, rank by real handshake latency, then dial the best"),
+                                title = tr("Probe before connect"),
+                                subtitle = tr("Probe 4–8 endpoints, rank by real handshake latency, then dial the best"),
                                 checked = s.probeBeforeConnect,
                                 onCheckedChange = { scope.launch { vm.setProbeBeforeConnect(it) } }
                             )
@@ -170,7 +160,7 @@ fun SettingsScreen(vm: MainViewModel) {
                                 onPick = { scope.launch { vm.setDnsServer(it) } }
                             )
                             Spacer(Modifier.height(12.dp))
-                            Text(tr("分应用代理", "Per-app routing"), color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(tr("Per-app routing"), color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(6.dp))
                             Dropdown(
                                 current = s.splitMode,
@@ -184,11 +174,11 @@ fun SettingsScreen(vm: MainViewModel) {
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        tr("已选择 ${s.splitApps.size} 个应用", "${s.splitApps.size} apps selected"),
+                                        trf("%d apps selected", s.splitApps.size),
                                         color = c.textSub, fontSize = 12.sp
                                     )
                                     Text(
-                                        tr("选择应用 ›", "Choose apps ›"),
+                                        tr("Choose apps ›"),
                                         color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                                         modifier = Modifier.clickable { showPicker = true }
                                     )
@@ -200,19 +190,19 @@ fun SettingsScreen(vm: MainViewModel) {
                 item {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
-                            Text(tr("WARP 账号", "WARP account"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr("WARP account"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(10.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     if (s.warpProfile?.ready == true)
-                                        tr("已注册 · ${s.warpProfile?.addressV4.orEmpty()}", "Registered · ${s.warpProfile?.addressV4.orEmpty()}")
-                                    else tr("未注册（首次连接自动创建）", "Not registered (created automatically on first connect)"),
+                                        trf("Registered · %s", s.warpProfile?.addressV4.orEmpty())
+                                    else tr("Not registered (created automatically on first connect)"),
                                     color = if (s.warpProfile?.ready == true) c.success else c.textSub,
                                     fontSize = 12.sp, modifier = Modifier.weight(1f)
                                 )
                                 if (s.warpProfile?.ready == true) {
                                     Text(
-                                        tr("重新注册", "Re-register"),
+                                        tr("Re-register"),
                                         color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                                         modifier = Modifier.clickable { vm.resetWarp() }
                                     )
@@ -220,10 +210,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             }
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                tr(
-                                    "WARP 是 Cloudflare 的免费出口，首次连接会注册一个匿名账号（约 1–2 秒），之后复用。重新注册会换账号，出口 IP 随之变化。",
-                                    "WARP is Cloudflare's free egress. The first connection registers an anonymous account (about 1–2 seconds) and reuses it afterwards. Re-registering creates a new account and changes the egress IP."
-                                ),
+                                tr("WARP is Cloudflare's free egress. The first connection registers an anonymous account (about 1–2 seconds) and reuses it afterwards. Re-registering creates a new account and changes the egress IP."),
                                 color = c.textSub, fontSize = 11.sp
                             )
                         }
@@ -232,33 +219,35 @@ fun SettingsScreen(vm: MainViewModel) {
                 item {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
-                            Text(tr("关于", "About"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr("About"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(10.dp))
-                            SettingLine(tr("版本", "Version"), "Lumen ${com.lumen.network.BuildConfig.VERSION_NAME} (${com.lumen.network.BuildConfig.VERSION_CODE}) · ${tr("三通道", "3 channels")}")
-                            SettingLine(tr("数据面", "Data plane"), tr("MASQUE H3 / H2 / WireGuard，可切换", "MASQUE H3 / H2 / WireGuard, switchable"))
-                            SettingLine(tr("权限", "Permissions"), tr("仅 VPN 服务，无存储、无定位、无通讯录", "VPN service only; no storage, location or contacts"))
-                            SettingLine(tr("日志", "Logs"), tr("只在本机内存，脱敏后最多 300 条", "Local memory only; up to 300 redacted entries"))
-                            SettingLine(tr("许可", "License"), tr("MIT · 仅供个人学习与研究", "MIT · for personal study and research only"))
-                            SettingLine(tr("免责声明", "Disclaimer"), tr("见首页底部与 README", "See home screen footer and README"))
+                            SettingLine(tr("Version"), "Lumen ${com.lumen.network.BuildConfig.VERSION_NAME} (${com.lumen.network.BuildConfig.VERSION_CODE}) · ${tr("3 channels")}")
+                            SettingLine(tr("Data plane"), tr("MASQUE H3 / H2 / WireGuard, switchable"))
+                            SettingLine(tr("Permissions"), tr("VPN service only; no storage, location or contacts"))
+                            SettingLine(tr("Logs"), tr("Local memory only; up to 300 redacted entries"))
+                            SettingLine(tr("License"), tr("MIT · for personal study and research only"))
+                            SettingLine(tr("Disclaimer"), tr("See home screen footer and README"))
                             if (updateTag != null) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(vertical = 6.dp)
                                         .clickable {
                                             runCatching {
                                                 context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/looomix/lumen-app/releases"))
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_URL))
                                                 )
                                             }
                                         },
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(tr("新版本", "New version"), color = c.textSub, fontSize = 12.sp)
+                                    Text(tr("New version"), color = c.textSub, fontSize = 12.sp)
                                     Text(
-                                        tr("$updateTag · 点击查看", "$updateTag · tap to view"),
+                                        trf("%s · tap to view", updateTag.orEmpty()),
                                         color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
+                            LinkRow(tr("GitHub Releases"), "github.com/looomix/Lumen-app/releases", RELEASES_URL)
+                            LinkRow(tr("Email"), CONTACT_EMAIL, "mailto:$CONTACT_EMAIL")
                         }
                     }
                 }
@@ -283,14 +272,14 @@ fun SettingsScreen(vm: MainViewModel) {
 private fun dnsOptions(): List<Pair<String, String>> = listOf(
     "1.1.1.1,1.0.0.1" to "Cloudflare · 1.1.1.1",
     "8.8.8.8,8.8.4.4" to "Google · 8.8.8.8",
-    "223.5.5.5,223.6.6.6" to tr("阿里 · 223.5.5.5", "AliDNS · 223.5.5.5")
+    "223.5.5.5,223.6.6.6" to tr("AliDNS · 223.5.5.5")
 )
 
 @Composable
 private fun splitOptions(): List<Pair<String, String>> = listOf(
-    "off" to tr("全流量（所有应用走隧道）", "Full tunnel (all apps)"),
-    "include" to tr("仅选中的应用走隧道", "Only selected apps use the tunnel"),
-    "exclude" to tr("选中的应用直连，其余走隧道", "Selected apps bypass; others use the tunnel")
+    "off" to tr("Full tunnel (all apps)"),
+    "include" to tr("Only selected apps use the tunnel"),
+    "exclude" to tr("Selected apps bypass; others use the tunnel")
 )
 
 @Composable
@@ -352,18 +341,18 @@ private fun SplitAppPicker(
         onDismissRequest = onDismiss,
         confirmButton = {
             Text(
-                tr("完成（${selected.value.size}）", "Done (${selected.value.size})"),
+                trf("Done (%d)", selected.value.size),
                 color = c.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable { onConfirm(selected.value.toList()) }
             )
         },
         dismissButton = {
-            Text(tr("取消", "Cancel"), color = c.textSub, fontSize = 13.sp, modifier = Modifier.clickable { onDismiss() })
+            Text(tr("Cancel"), color = c.textSub, fontSize = 13.sp, modifier = Modifier.clickable { onDismiss() })
         },
-        title = { Text(tr("选择应用", "Choose apps"), color = c.text, fontSize = 15.sp) },
+        title = { Text(tr("Choose apps"), color = c.text, fontSize = 15.sp) },
         text = {
             if (loading) {
-                Text(tr("正在读取已安装应用…", "Loading installed apps…"), color = c.textSub, fontSize = 12.sp)
+                Text(tr("Loading installed apps…"), color = c.textSub, fontSize = 12.sp)
             } else {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(apps, key = { it.packageName }) { app ->
@@ -405,9 +394,9 @@ private fun ProtocolPicker(current: Protocol, onPick: (Protocol) -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text(tr(current.label, current.labelEn), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(tr(current.label), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(2.dp))
-                Text(tr(current.detail, current.detailEn), color = c.textSub, fontSize = 11.sp)
+                Text(tr(current.detail), color = c.textSub, fontSize = 11.sp)
             }
             Text("⌄", color = c.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
@@ -421,12 +410,12 @@ private fun ProtocolPicker(current: Protocol, onPick: (Protocol) -> Unit) {
                     text = {
                         Column {
                             Text(
-                                tr(p.label, p.labelEn),
+                                tr(p.label),
                                 color = if (p == current) c.primary else c.text,
                                 fontSize = 14.sp,
                                 fontWeight = if (p == current) FontWeight.SemiBold else FontWeight.Normal
                             )
-                            Text(tr(p.detail, p.detailEn), color = c.textSub, fontSize = 11.sp)
+                            Text(tr(p.detail), color = c.textSub, fontSize = 11.sp)
                         }
                     },
                     trailingIcon = {
@@ -448,5 +437,27 @@ private fun SettingLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, color = c.textSub, fontSize = 12.sp)
         Text(value, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+private const val RELEASES_URL = "https://github.com/looomix/Lumen-app/releases"
+private const val CONTACT_EMAIL = "wu011111@gmail.com"
+
+/** Tappable link row used in the About card (project releases and contact email). */
+@Composable
+private fun LinkRow(label: String, value: String, uri: String) {
+    val c = LocalLumenColors.current
+    val context = LocalContext.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+            .clickable {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }
+            },
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = c.textSub, fontSize = 12.sp)
+        Text(value, color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }

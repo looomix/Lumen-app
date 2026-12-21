@@ -2,20 +2,16 @@ package com.lumen.network.data
 
 import org.json.JSONObject
 
-/**
- * 通道类型。v1.4.0 起只保留 WARP over WireGuard 这一条数据面，
- * 其余类型（MASQUE / VLESS / Trojan / VMess / SS / Hysteria2 / SOCKS5）已随订阅功能一起删除。
- */
-enum class ChannelKind(val label: String, val labelEn: String) {
-    WARP_WG("WARP · 智能通道", "WARP · Smart channel"),
-    UNKNOWN("未知", "Unknown");
+enum class ChannelKind(val label: String) {
+    WARP_WG("WARP · Smart channel"),
+    UNKNOWN("Unknown");
 
     companion object {
         fun from(name: String?): ChannelKind = entries.firstOrNull { it.name == name } ?: UNKNOWN
     }
 }
 
-/** 通道模型：现在只描述内置 WARP 通道，保留健康数据用于「上次用哪个端点」的记忆。 */
+
 data class Channel(
     val id: String,
     val name: String,
@@ -28,16 +24,8 @@ data class Channel(
     val failStreak: Int = 0
 ) {
 
+    /** Status text; the values are i18n keys (or a plain latency such as "42ms"). */
     val statusLabel: String
-        get() = when {
-            !enabled -> "已停用"
-            failStreak >= 3 -> "多次失败"
-            verified && latencyMs >= 0 -> "${latencyMs}ms"
-            verified -> "可用"
-            else -> "未验证"
-        }
-
-    val statusLabelEn: String
         get() = when {
             !enabled -> "Disabled"
             failStreak >= 3 -> "Repeated failures"
