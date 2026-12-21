@@ -36,13 +36,18 @@ this README.
 .
 ├── app/                     Android application module (Kotlin, Compose)
 │   └── src/main/jniLibs/    Prebuilt liblumenengine.so per ABI
+├── engine/                  Go source of liblumenengine.so (MASQUE H3/H2 + WireGuard, JNI entry)
+│   ├── engine/              Protocol, endpoint plan, session, TUN and WireGuard sources
+│   ├── third_party/quic-go/ Vendored QUIC stack (with the BBR congestion control sender)
+│   ├── scripts/             Android cross-compilation script
+│   └── docs/                JNI integration notes
 ├── desktop/                 Windows desktop client (pure Go standard library)
 │   ├── main.go              Lumen.exe launcher (starts the engine, opens the app window)
 │   ├── cmd/lumen-engine/    lumen-engine.exe entry point (background daemon)
 │   └── internal/
 │       ├── engine/          WARP account, endpoint scan, mihomo supervision, state machine, HTTP API
 │       ├── winsys/          Windows system proxy registry + notifications, elevation check
-│       └── webui/           Embedded UI (HTML/CSS/JS, 11 languages, 8 skins)
+│       └── webui/           Embedded UI (HTML/CSS/JS, 11 languages, 9 skins)
 ├── dist/                    Ready-to-run packages (see "Artifacts" below)
 ├── docs/                    Historical notes
 ├── release/                 Release notes
@@ -72,6 +77,14 @@ Key modules:
 - `core/LumenVpnService.kt` – foreground VPN service, MASQUE/WireGuard scheduling, TUN setup, health watchdog.
 - `core/GoEngine.kt` – JNI facade over `liblumenengine.so`.
 - `data/Models.kt`, `data/SettingsStore.kt`, `data/ChannelStore.kt` – settings and channel state.
+
+## Mobile engine source
+
+The Go source that builds `liblumenengine.so` lives in [`engine/`](engine/README.md). It is the same
+code that is shipped inside the APKs (MASQUE H3/H2, WireGuard, TUN pump and JNI facade), and its
+prebuilt binaries are already placed under `app/src/main/jniLibs/`. Rebuild them with
+`engine/scripts/build-android.sh` using an Android NDK. Pure logic tests run on any platform with
+`cd engine && go test ./engine`; tests that need a real network are skipped unless `LUMEN_LIVE=1`.
 
 ## Windows desktop
 
@@ -169,7 +182,9 @@ liability. By installing or using Lumen you accept those terms.
 - [Cloudflare WARP](https://www.cloudflare.com/warp/) registration and MASQUE endpoints (service).
 - [warpscout](https://github.com/vernette/warpscout) – WARP registration and endpoint scanning (MIT).
 - [mihomo](https://github.com/MetaCubeX/mihomo) – MASQUE / WireGuard data plane on desktop (GPL-3.0).
-- quic-go, wireguard-go and AndroidX libraries compiled into the mobile engine / app.
+- [quic-go](https://github.com/quic-go/quic-go) (vendored under `engine/third_party/quic-go`),
+  [wireguard-go](https://git.zx2c4.com/wireguard-go/) and AndroidX libraries compiled into the mobile
+  engine / app.
 
 Their licenses remain with their respective owners; when redistributing binaries keep the
 corresponding license texts and notices.
