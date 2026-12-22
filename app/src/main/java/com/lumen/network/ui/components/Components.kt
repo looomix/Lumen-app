@@ -451,20 +451,14 @@ fun TopBar(
     val c = LocalLumenColors.current
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
+            Image(
+                painter = painterResource(R.drawable.lumen_logo),
+                contentDescription = "Lumen",
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(13.dp))
-                    .background(Brush.linearGradient(listOf(c.primary.copy(alpha = 0.30f), c.secondary.copy(alpha = 0.18f))))
-                    .border(1.dp, c.border, RoundedCornerShape(13.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(R.mipmap.ic_launcher),
-                    contentDescription = "Lumen",
-                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
-                )
-            }
+                    .border(1.dp, c.border, RoundedCornerShape(13.dp))
+            )
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

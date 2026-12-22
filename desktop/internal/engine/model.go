@@ -6,7 +6,7 @@ import (
 )
 
 // Version is the desktop client and background worker version.
-const Version = "1.6.3"
+const Version = "1.6.4"
 
 // App metadata shown inside the UI (never referenced from README.md).
 const (

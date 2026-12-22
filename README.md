@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
   <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
-  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
+  <img alt="Version: 1.6.4" src="https://img.shields.io/badge/version-1.6.4-orange.svg">
   <a href="actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -224,7 +224,7 @@ Notes and limits:
 
 | Package | Contents |
 | --- | --- |
-| Release asset `Lumen-Android-1.6.3.zip` | `Lumen-1.6.3-universal.apk` (all ABIs), `Lumen-1.6.3-arm64-v8a.apk`, `Lumen-1.6.3-armeabi-v7a.apk`, `Lumen-1.6.3-x86_64.apk`, `Lumen-1.6.3-x86.apk` |
+| Release asset `Lumen-Android-1.6.4.zip` | `Lumen-1.6.4-universal.apk` (all ABIs), `Lumen-1.6.4-arm64-v8a.apk`, `Lumen-1.6.4-armeabi-v7a.apk`, `Lumen-1.6.4-x86_64.apk`, `Lumen-1.6.4-x86.apk` |
 | Release asset `Lumen-Desktop-win64.zip` | `Lumen.exe`, `cores/` (warpscout, mihomo, licenses), `README.txt` |
 | Release asset `Lumen-Desktop-linux-x64.zip` | `Lumen`, `cores/` (warpscout, mihomo, licenses), `README.txt` |
 

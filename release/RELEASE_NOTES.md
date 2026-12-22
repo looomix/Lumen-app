@@ -1,7 +1,12 @@
-# Lumen 1.6.3 - Release Notes
+# Lumen 1.6.4 - Release Notes
 
 ## Highlights
 
+- **Android 1.6.4 hotfix (startup crash)**: fixed an immediate crash on launch on Android 8+.
+  The new top bar loaded `R.mipmap.ic_launcher` through Compose `painterResource`, which resolves
+  to the XML adaptive-icon definition on API 26+ and throws `IllegalArgumentException`. The logo
+  now uses a dedicated raster drawable (`drawable-nodpi/lumen_logo.png`) and was verified on an
+  Android 11 (API 30) x86_64 emulator after installing the signed release APK.
 - **One desktop client, no separate engine executable**: Windows and Linux packages now ship a
   single executable (`Lumen.exe` / `Lumen`). The client re-launches itself with `--engine-daemon`
   to run the independent background worker; the UI still talks only to the token-protected local
@@ -39,7 +44,7 @@
   languages. It now explicitly prohibits commercial use and states that the Software must not be
   downloaded, installed or used where prohibited by local laws or regulations. The full legal
   terms in `DISCLAIMER.md` are updated accordingly.
-- **Documentation**: README files, desktop README and release notes updated for 1.6.3. Project
+- **Documentation**: README files, desktop README and release notes updated for 1.6.4. Project
   links and contact address remain inside the app only and are not listed in README files.
 
 ## Endpoint pool
@@ -62,16 +67,16 @@
 
 ## Android
 
-- Version 1.6.3 (versionCode 27); signed release APKs built from the current embedded Go engine.
+- Version 1.6.4 (versionCode 28); signed release APKs built from the current embedded Go engine.
 - 11 UI languages (English, 简体中文, 繁體中文, Français, Deutsch, Español, Português, 日本語,
   한국어, Русский, हिन्दी, plus Follow system) and 9 selectable skins on both Android and desktop.
 - Per-ABI engine libraries rebuilt for `arm64-v8a`, `armeabi-v7a`, `x86_64` and `x86`.
 
 ## Packaging
 
-- Release asset `Lumen-Android-1.6.3.zip` - `Lumen-1.6.3-universal.apk` (all ABIs),
-  `Lumen-1.6.3-arm64-v8a.apk`, `Lumen-1.6.3-armeabi-v7a.apk`, `Lumen-1.6.3-x86_64.apk`,
-  `Lumen-1.6.3-x86.apk`.
+- Release asset `Lumen-Android-1.6.4.zip` - `Lumen-1.6.4-universal.apk` (all ABIs),
+  `Lumen-1.6.4-arm64-v8a.apk`, `Lumen-1.6.4-armeabi-v7a.apk`, `Lumen-1.6.4-x86_64.apk`,
+  `Lumen-1.6.4-x86.apk`.
 - Release asset `Lumen-Desktop-win64.zip` - `Lumen.exe`, `cores/` (warpscout, mihomo and their
   license texts) and `README.txt`.
 - Release asset `Lumen-Desktop-linux-x64.zip` - `Lumen`, `cores/` (warpscout, mihomo and their
