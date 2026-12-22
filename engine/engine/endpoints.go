@@ -24,20 +24,36 @@ import (
 // Ordered by historical success rate then latency; per-user probe results override this order.
 var (
 	h3Ports = []int{443, 8443, 500, 1701, 4500, 4443, 8095}
-	h2Ports = []int{443, 8443, 2053, 2096, 2087, 2083}
+	// The first six are Cloudflare's standard HTTPS ports; 8095 is the documented MASQUE fallback
+	// destination port and is tried last.
+	h2Ports = []int{443, 8443, 2053, 2096, 2087, 2083, 8095}
 
-	// Cloudflare documents the MASQUE ingress ranges as 162.159.197.0/24 and 2606:4700:102::/48;
-	// 162.159.198/199.x and 2606:4700:103/104:: are the long-standing anycast gateways used by
-	// usque and similar clients. Extra representatives from the documented ranges are appended as
-	// fallbacks so the primary pool order and its measured latency profile stay unchanged.
-	ingressV4 = []string{
-		"162.159.198.2", "162.159.198.1", "162.159.199.2", "162.159.199.1",
-		"162.159.197.1", "162.159.197.2", "162.159.197.3", "162.159.198.3", "162.159.199.3",
-	}
+	// H3 default pool: 4 IPv4 + 4 IPv6 anycast gateways x 7 UDP ports = 56 combinations.
+	// These are the long-standing MASQUE gateways used by the official client and usque.
+	ingressV4 = []string{"162.159.198.2", "162.159.198.1", "162.159.199.2", "162.159.199.1"}
 	// IPv6 gateways are only added when the device has a global IPv6 egress; otherwise each would just time out.
-	ingressV6 = []string{
+	ingressV6 = []string{"2606:4700:103::1", "2606:4700:103::2", "2606:4700:104::1", "2606:4700:104::2"}
+
+	// H2 expanded pool: 24 IPv4 + 24 IPv6 = 48 ingress hosts x 7 TCP ports = 336 combinations.
+	// The first four hosts are the same known-good gateways as H3. The remaining 20 IPv4
+	// gateways come from the public Aether verified-gateway list (TCP handshake confirmed),
+	// and their IPv6 counterparts use the WARP 2606:4700:103::/48 embedding of the IPv4 suffix.
+	// The pool is only expanded when IPv6 is available: 48 x 7 = 336, otherwise 24 x 7 = 168.
+	h2IngressV4 = []string{
+		"162.159.198.2", "162.159.198.1", "162.159.199.2", "162.159.199.1",
+		"162.159.198.183", "162.159.198.206", "162.159.198.226", "162.159.198.125",
+		"162.159.198.72", "162.159.198.89", "162.159.198.198", "162.159.198.131",
+		"162.159.198.245", "162.159.198.114", "162.159.198.31", "162.159.198.60",
+		"162.159.198.4", "162.159.198.65", "162.159.198.33", "162.159.198.86",
+		"162.159.198.244", "162.159.198.123", "162.159.198.233", "162.159.198.69",
+	}
+	h2IngressV6 = []string{
 		"2606:4700:103::1", "2606:4700:103::2", "2606:4700:104::1", "2606:4700:104::2",
-		"2606:4700:102::1", "2606:4700:102::2",
+		"2606:4700:103::a29f:c6b7", "2606:4700:103::a29f:c6ce", "2606:4700:103::a29f:c6e2", "2606:4700:103::a29f:c67d",
+		"2606:4700:103::a29f:c648", "2606:4700:103::a29f:c659", "2606:4700:103::a29f:c6c6", "2606:4700:103::a29f:c683",
+		"2606:4700:103::a29f:c6f5", "2606:4700:103::a29f:c672", "2606:4700:103::a29f:c61f", "2606:4700:103::a29f:c63c",
+		"2606:4700:103::a29f:c604", "2606:4700:103::a29f:c641", "2606:4700:103::a29f:c621", "2606:4700:103::a29f:c656",
+		"2606:4700:103::a29f:c6f4", "2606:4700:103::a29f:c67b", "2606:4700:103::a29f:c6e9", "2606:4700:103::a29f:c645",
 	}
 
 	// SNI candidates. The first is what the official client uses; the other three come from the Warp-Masque endpoint list
@@ -49,11 +65,10 @@ var (
 		"zt-masque.cloudflareclient.com",
 	}
 
-	// Maximum candidates per session. Fully expanded across the whole gateway pool
-	// (9 IPv4 + up to 6 IPv6 gateways) x the documented protocol ports; serial fallback
-	// tries 4 per round so long plans do not make the first connect attempt wait on all of them.
-	maxH3Candidates = 15 * 7 // 105 candidates: 15 gateways x 7 UDP ports
-	maxH2Candidates = 15 * 6 // 90 candidates: 15 gateways x 6 TCP ports
+	// Maximum candidates per session. H3 stays at the default 8 gateways (4 v4 + 4 v6) x 7 ports = 56.
+	// H2 is fully expanded to 48 gateways (24 v4 + 24 v6) x 7 ports = 336.
+	maxH3Candidates = 8 * 7  // 56 candidates: 8 gateways x 7 UDP ports
+	maxH2Candidates = 48 * 7 // 336 candidates: 48 gateways x 7 TCP ports
 )
 
 // endpoint is one candidate in the plan: protocol + IP + port + SNI for that attempt.
@@ -130,16 +145,21 @@ func v6Available() bool {
 
 // candidateAttempts builds the full candidate set (unsorted, unfiltered).
 func candidateAttempts(mode string) []attempt {
+	return candidateAttemptsFor(mode, v6Available())
+}
+
+// candidateAttemptsFor is the deterministic pool builder; v6 is injected so pure tests can
+// verify both the IPv4-only and dual-stack matrix sizes.
+func candidateAttemptsFor(mode string, withV6 bool) []attempt {
 	withH3 := mode == "h3" || mode == "auto"
 	withH2 := mode == "h2" || mode == "auto"
 
-	hosts := append([]string{}, ingressV4...)
-	if v6Available() {
-		hosts = append(hosts, ingressV6...)
-	}
-
 	var out []attempt
 	if withH3 {
+		hosts := append([]string{}, ingressV4...)
+		if withV6 {
+			hosts = append(hosts, ingressV6...)
+		}
 		for _, ip := range hosts {
 			for _, port := range h3Ports {
 				out = append(out, attempt{ip: ip, port: port, sni: sniCandidates[0]})
@@ -153,6 +173,10 @@ func candidateAttempts(mode string) []attempt {
 		}
 	}
 	if withH2 {
+		hosts := append([]string{}, h2IngressV4...)
+		if withV6 {
+			hosts = append(hosts, h2IngressV6...)
+		}
 		n := 0
 		for _, ip := range hosts {
 			for _, port := range h2Ports {

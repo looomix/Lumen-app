@@ -1,4 +1,4 @@
-# Lumen 1.6.1 - Release Notes
+# Lumen 1.6.2 - Release Notes
 
 ## Highlights
 
@@ -8,10 +8,12 @@
 - **Crash-safe state**: atomic JSON writes with backups, corrupt-file quarantine, system-proxy
   journal that restores settings only when they still point to Lumen, mihomo config ownership
   secret, Job Object child supervision and automatic recovery from failed health probes.
-- **Expanded endpoint pools**: MASQUE gateways grown to 9 IPv4 + 6 IPv6 ingress hosts across the
-  7 documented UDP ports (when IPv6 is available); Android WireGuard pool grown to 18 hosts x 7
-  ports. Cloudflare's port set is fixed by its firewall documentation; extra capacity comes from
-  additional documented anycast ingress addresses.
+- **Endpoint pool matrix**: H3 keeps the default 8 MASQUE gateway hosts (4 IPv4 + 4 IPv6) x 7 UDP
+  ports = 56 combinations. H2 uses an expanded 48-host pool (24 IPv4 + 24 IPv6) x 7 TCP ports =
+  336 combinations when IPv6 is available (168 IPv4-only). The H2 pool keeps the original known-good
+  gateways first and adds TCP/TLS-verified IPv4 gateways plus their 2606:4700:103::/48 counterparts;
+  Cloudflare's documented UDP port set remains the source for H3, and 8095 is appended as the
+  documented MASQUE fallback port for H2. Android WireGuard remains 18 hosts x 7 ports = 126.
 - **Android lifecycle fixes**: cancellable connect jobs, joiner-safe teardown, network-change
   debouncing and reconnect, main-thread blocking removed, log redaction and bounded log persistence,
   semver-aware update checks.
@@ -34,15 +36,15 @@
 
 ## Android
 
-- Version 1.6.1 (versionCode 25); signed release APKs built from the current embedded Go engine.
+- Version 1.6.2 (versionCode 26); signed release APKs built from the current embedded Go engine.
 - JNI facade with safe start/stop wrappers, non-blocking stop and session cleanup.
 - Atomic channel storage, bounded per-network cache, secret redaction, and JVM unit tests for cache,
   redaction, semver, endpoint matrix and update parsing.
 
 ## Packaging
 
-- Release asset `Lumen-Android-1.6.1.zip` - `Lumen-1.6.1-universal.apk` (all ABIs),
-  `Lumen-1.6.1-arm64-v8a.apk`, `Lumen-1.6.1-armeabi-v7a.apk`, `Lumen-1.6.1-x86_64.apk`.
+- Release asset `Lumen-Android-1.6.2.zip` - `Lumen-1.6.2-universal.apk` (all ABIs),
+  `Lumen-1.6.2-arm64-v8a.apk`, `Lumen-1.6.2-armeabi-v7a.apk`, `Lumen-1.6.2-x86_64.apk`.
 - Release asset `Lumen-Desktop-win64.zip` - `Lumen.exe`, `lumen-engine.exe`, `cores/` (warpscout,
   mihomo and their license texts) and `README.txt`.
 

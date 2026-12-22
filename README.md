@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
   <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.1" src="https://img.shields.io/badge/version-1.6.1-orange.svg">
+  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
   <a href="actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -49,7 +49,7 @@ node, subscription or network-access service.
 | Area | Details |
 | --- | --- |
 | Protocols | MASQUE HTTP/3 (UDP 443), MASQUE HTTP/2 (TCP 443), WireGuard (UDP 2408), auto race with fallback |
-| Endpoints | WARP registration, expanded MASQUE gateway pools (9 IPv4 + 6 IPv6 ingress hosts × 7 UDP ports when IPv6 is available), Android WireGuard pool (18 hosts × 7 ports), endpoint scanning ranked by real handshake latency, per-network cache, manual rotation, cached top-3 failover |
+| Endpoints | WARP registration, H3 default pool (4 IPv4 + 4 IPv6 ingress hosts × 7 UDP ports = 56) and H2 expanded pool (24 IPv4 + 24 IPv6 ingress hosts × 7 TCP ports = 336 when IPv6 is available; 168 IPv4-only), Android WireGuard pool (18 hosts × 7 ports), endpoint scanning ranked by real handshake latency, per-network cache, manual rotation, cached top-3 failover |
 | DNS | Cloudflare / Google / AliDNS, applied inside the tunnel |
 | Per-app routing (Android) | Off, include list, exclude list |
 | Desktop routing | System proxy mode (default) or TUN mode (requires administrator) |
@@ -206,7 +206,7 @@ Notes and limits:
 
 | Package | Contents |
 | --- | --- |
-| Release asset `Lumen-Android-1.6.1.zip` | `Lumen-1.6.1-universal.apk` (all ABIs), `Lumen-1.6.1-arm64-v8a.apk`, `Lumen-1.6.1-armeabi-v7a.apk`, `Lumen-1.6.1-x86_64.apk` |
+| Release asset `Lumen-Android-1.6.2.zip` | `Lumen-1.6.2-universal.apk` (all ABIs), `Lumen-1.6.2-arm64-v8a.apk`, `Lumen-1.6.2-armeabi-v7a.apk`, `Lumen-1.6.2-x86_64.apk` |
 | Release asset `Lumen-Desktop-win64.zip` | `Lumen.exe`, `lumen-engine.exe`, `cores/` (warpscout, mihomo, licenses), `README.txt` |
 
 Release APKs are signed with the project's release keystore, which is kept outside the repository

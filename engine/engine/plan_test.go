@@ -98,37 +98,87 @@ func TestBuildPlanStrikesGoLast(t *testing.T) {
 	}
 }
 
-func TestBuildPlanGatewayPoolExpanded(t *testing.T) {
-	plan := buildPlan("auto", "", "", "", nil)
-	hosts := map[string]bool{}
-	h3PortsSeen := map[int]bool{}
-	h2PortsSeen := map[int]bool{}
-	for _, a := range plan {
-		hosts[a.ip] = true
+func TestCandidatePoolMatrix(t *testing.T) {
+	dual := candidateAttemptsFor("auto", true)
+	var h3, h2 []attempt
+	for _, a := range dual {
 		if a.useH2 {
+			h2 = append(h2, a)
+		} else {
+			h3 = append(h3, a)
+		}
+	}
+	if len(h3) != 56 {
+		t.Fatalf("H3 default pool = %d candidates, want 8 gateways x 7 ports = 56", len(h3))
+	}
+	if len(h2) != 336 {
+		t.Fatalf("H2 expanded pool = %d candidates, want 48 gateways x 7 ports = 336", len(h2))
+	}
+	if len(dual) != 392 {
+		t.Fatalf("auto pool = %d candidates, want 56 H3 + 336 H2 = 392", len(dual))
+	}
+
+	h3Hosts, h2Hosts := map[string]bool{}, map[string]bool{}
+	h3PortsSeen, h2PortsSeen := map[int]bool{}, map[int]bool{}
+	seen := map[string]bool{}
+	for _, a := range dual {
+		if seen[a.cacheKey()] {
+			t.Fatalf("duplicate candidate in pool: %s", a.cacheKey())
+		}
+		seen[a.cacheKey()] = true
+		if a.useH2 {
+			h2Hosts[a.ip] = true
 			h2PortsSeen[a.port] = true
 		} else {
+			h3Hosts[a.ip] = true
 			h3PortsSeen[a.port] = true
 		}
 	}
-	wantHosts := len(ingressV4)
-	if v6Available() {
-		wantHosts += len(ingressV6)
+	if len(h3Hosts) != 8 {
+		t.Fatalf("H3 gateway count = %d, want 8", len(h3Hosts))
 	}
-	if len(hosts) < wantHosts {
-		t.Fatalf("gateway pool incomplete: got %d hosts, want %d", len(hosts), wantHosts)
+	if len(h2Hosts) != 48 {
+		t.Fatalf("H2 gateway count = %d, want 48", len(h2Hosts))
 	}
-	if len(ingressV4) < 8 || len(ingressV6) < 4 {
-		t.Fatalf("documented fallback gateways were removed: v4=%d v6=%d", len(ingressV4), len(ingressV6))
+	if len(h3PortsSeen) != len(h3Ports) || len(h3Ports) != 7 {
+		t.Fatalf("H3 port pool = %v, want all %d ports", h3PortsSeen, len(h3Ports))
 	}
-	if len(h3PortsSeen) != len(h3Ports) {
-		t.Fatalf("H3 port pool not fully expanded: got %v want %v", h3PortsSeen, h3Ports)
+	if len(h2PortsSeen) != len(h2Ports) || len(h2Ports) != 7 {
+		t.Fatalf("H2 port pool = %v, want all %d ports", h2PortsSeen, len(h2Ports))
 	}
-	if len(h2PortsSeen) != len(h2Ports) {
-		t.Fatalf("H2 port pool not fully expanded: got %v want %v", h2PortsSeen, h2Ports)
+
+	v4Only := candidateAttemptsFor("auto", false)
+	v4H3, v4H2 := 0, 0
+	for _, a := range v4Only {
+		if a.useH2 {
+			v4H2++
+		} else {
+			v4H3++
+		}
 	}
-	if len(plan) < 80 {
-		t.Fatalf("expected an expanded matrix, got only %d candidates", len(plan))
+	if v4H3 != 28 || v4H2 != 168 {
+		t.Fatalf("IPv4-only matrix = %d H3 + %d H2, want 28 + 168", v4H3, v4H2)
+	}
+}
+
+func TestCandidatePoolDefinitions(t *testing.T) {
+	if len(ingressV4) != 4 || len(ingressV6) != 4 {
+		t.Fatalf("H3 default pool must stay 4 IPv4 + 4 IPv6, got %d + %d", len(ingressV4), len(ingressV6))
+	}
+	if len(h2IngressV4) != 24 || len(h2IngressV6) != 24 {
+		t.Fatalf("H2 expanded pool must be 24 IPv4 + 24 IPv6, got %d + %d", len(h2IngressV4), len(h2IngressV6))
+	}
+	all := map[string]bool{}
+	for _, ip := range append(append([]string{}, h2IngressV4...), h2IngressV6...) {
+		if all[ip] {
+			t.Fatalf("duplicate H2 ingress host: %s", ip)
+		}
+		all[ip] = true
+	}
+	for _, ip := range append(append([]string{}, ingressV4...), ingressV6...) {
+		if !all[ip] {
+			t.Fatalf("H3 default gateway %s is missing from the H2 expanded pool", ip)
+		}
 	}
 }
 

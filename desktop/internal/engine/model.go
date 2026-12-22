@@ -3,7 +3,7 @@ package engine
 import "time"
 
 // Version is the desktop engine / UI version.
-const Version = "1.6.1"
+const Version = "1.6.2"
 
 // App metadata shown inside the UI (never referenced from README.md).
 const (
