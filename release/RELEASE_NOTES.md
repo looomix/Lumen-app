@@ -13,6 +13,17 @@
   WireGuard) directly on the home screen.
 - **More Android build variants**: `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` and `universal`
   signed APKs (five files), including the new 32-bit x86 engine library.
+- **Desktop connectivity fixes**:
+  - Generated mihomo configs now include `proxy-server-nameserver`, fixing the `respect-rules`
+    startup error that could prevent the desktop tunnel from starting on every protocol.
+  - Desktop traffic verification now checks `www.cloudflare.com/cdn-cgi/trace` and falls back to
+    `1.1.1.1/cdn-cgi/trace`; this prevents a false connection failure after the tunnel is already
+    carrying traffic.
+  - The large desktop power button now responds on the very first click (including its outer ring),
+    with matching first-tap behavior on the Android connection orb.
+- **Redesigned interface**: both desktop and Android home screens, navigation, cards, protocol
+  selectors, settings, endpoints and about views were rebuilt with a cleaner responsive layout,
+  refined typography, animated connection feedback and all skins preserved.
 - **Connection stability fixes**:
   - The VPN service now watches physical (non-VPN) networks only. Previously the default-network
     callback reported our own VPN network, which made every connect look like a network change

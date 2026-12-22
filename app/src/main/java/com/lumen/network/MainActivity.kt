@@ -8,14 +8,25 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -23,9 +34,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -40,8 +48,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -50,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.lumen.network.data.Keys
 import com.lumen.network.ui.MainViewModel
+import com.lumen.network.ui.components.AuroraBackground
 import com.lumen.network.ui.i18n.AppLanguage
 import com.lumen.network.ui.i18n.I18n
 import com.lumen.network.ui.i18n.LocalAppLanguage
@@ -138,7 +152,7 @@ private fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
                     fontSize = 13.sp
                 )
                 Text(
-                    tr("\nThe software is provided \"AS IS\", without any express or implied warranty, including merCHANTABILITY, fitness for a particular purpose, and non-infringement. The authors are not liable for connection interruptions, data loss, or changes to third-party services."),
+                    tr("\nThe software is provided \"AS IS\", without any express or implied warranty, including merchantability, fitness for a particular purpose, and non-infringement. The authors are not liable for connection interruptions, data loss, or changes to third-party services."),
                     fontSize = 13.sp
                 )
                 Text(
@@ -171,44 +185,77 @@ private fun AppContent(vm: MainViewModel, snackbar: SnackbarHostState) {
         Tab("settings", Icons.Filled.Settings, tr("Settings"))
     )
 
-    Scaffold(
-        containerColor = c.bg,
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            NavigationBar(
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(bottom = 12.dp),
-                containerColor = c.bgElevated.copy(alpha = 0.94f),
-                tonalElevation = 0.dp,
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            ) {
-                tabs.forEach { item ->
-                    NavigationBarItem(
-                        selected = tab == item.route,
-                        onClick = {
-                            tab = item.route
-                        },
-                        icon = { Icon(item.icon, contentDescription = item.label) },
-                        label = { Text(item.label, fontSize = 10.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = c.primary,
-                            selectedTextColor = c.primary,
-                            unselectedIconColor = c.textSub,
-                            unselectedTextColor = c.textSub,
-                            indicatorColor = c.primary.copy(alpha = 0.14f)
-                        )
-                    )
+    Box(Modifier.fillMaxSize().background(c.bg)) {
+        AuroraBackground(Modifier.fillMaxSize())
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(c.bgElevated.copy(alpha = 0.94f))
+                            .border(1.dp, c.border, RoundedCornerShape(24.dp))
+                            .padding(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        tabs.forEach { item ->
+                            val active = tab == item.route
+                            val shape = RoundedCornerShape(19.dp)
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .clip(shape)
+                                    .background(
+                                        if (active) Brush.linearGradient(
+                                            listOf(c.primary.copy(alpha = 0.24f), c.secondary.copy(alpha = 0.14f))
+                                        ) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (active) c.primary.copy(alpha = 0.36f) else Color.Transparent,
+                                        shape
+                                    )
+                                    .clickable { tab = item.route }
+                                    .padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    item.icon,
+                                    contentDescription = item.label,
+                                    tint = if (active) c.primary else c.textSub,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    item.label,
+                                    color = if (active) c.text else c.textSub,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        }
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            com.lumen.network.ui.components.AuroraBackground(Modifier.fillMaxSize())
-            when {
-                tab == "tools" -> ToolsScreen(vm)
-                tab == "settings" -> SettingsScreen(vm)
-                else -> HomeScreen(vm)
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                when (tab) {
+                    "tools" -> ToolsScreen(vm)
+                    "settings" -> SettingsScreen(vm)
+                    else -> HomeScreen(vm)
+                }
             }
         }
     }

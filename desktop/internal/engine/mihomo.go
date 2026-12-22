@@ -151,6 +151,9 @@ func renderMihomoConfig(proto, endpoint string, acct *account, st Settings, cont
 		fmt.Fprintf(&b, "    server: %s\n    port: %s\n", host, portStr)
 		if proto == ProtoMASQUEH2 {
 			b.WriteString("    network: h2\n")
+			// Cloudflare's HTTP/2 fallback uses a different TLS key than the QUIC pinned key,
+			// so the pin must be skipped for this transport to complete the handshake.
+			b.WriteString("    skip-cert-verify: true\n")
 		}
 		fmt.Fprintf(&b, "    sni: %s\n", masqueSNI)
 		fmt.Fprintf(&b, "    private-key: %s\n", acct.Masque.PrivateKey)
@@ -481,7 +484,30 @@ func fetchTraceCtx(ctx context.Context, mixedPort int, timeout time.Duration) (E
 			TLSHandshakeTimeout: 8 * time.Second,
 		},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://cloudflare.com/cdn-cgi/trace", nil)
+	var lastErr error
+	for _, traceURL := range []string{
+		"https://www.cloudflare.com/cdn-cgi/trace",
+		"https://1.1.1.1/cdn-cgi/trace",
+	} {
+		if ctx.Err() != nil {
+			return ExitInfo{}, ctx.Err()
+		}
+		out, err := fetchTraceOnce(ctx, client, traceURL)
+		if err == nil {
+			return out, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("trace probe failed")
+	}
+	return ExitInfo{}, lastErr
+}
+
+func fetchTraceOnce(ctx context.Context, client *http.Client, traceURL string) (ExitInfo, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, traceURL, nil)
 	if err != nil {
 		return ExitInfo{}, err
 	}
@@ -513,7 +539,7 @@ func fetchTraceCtx(ctx context.Context, mixedPort int, timeout time.Duration) (E
 		}
 	}
 	if out.IP == "" {
-		return out, errors.New("trace response had no ip field")
+		return ExitInfo{}, errors.New("trace response has no ip field")
 	}
 	return out, nil
 }

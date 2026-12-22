@@ -325,11 +325,13 @@
 
   /* ---------- Actions ---------- */
   async function toggleConnection() {
-    if (!status || busy) return;
+    if (busy) return;
     try {
-      if (status.state === "connected") {
+      if (!status) await refresh();
+      if (!status) return;
+      if (status.state === "connected" || status.state === "connecting") {
         await api("/api/disconnect", { method: "POST", body: {} });
-      } else if (status.state !== "connecting") {
+      } else {
         await api("/api/connect", { method: "POST", body: { protocol: status.settings.protocol } });
       }
       await refresh();
@@ -437,6 +439,8 @@
       return;
     }
     const s = status;
+    const appEl = document.querySelector(".app");
+    if (appEl) appEl.dataset.state = s.state;
     $("sideVersion").textContent = s.version;
     $("aboutVersion").textContent = s.version;
 
@@ -458,7 +462,7 @@
     orb.setAttribute("aria-busy", s.state === "connecting" ? "true" : "false");
     orb.setAttribute("aria-pressed", s.state === "connected" ? "true" : "false");
     orb.title = orbLabel;
-    orb.disabled = busy || s.state === "connecting" && (s.scan && s.scan.running);
+    orb.disabled = busy;
 
     const effectiveMode = s.state === "connected" && s.active_mode ? s.active_mode : s.mode;
     $("sessionTime").textContent = fmtDur(s.session_seconds);
@@ -523,7 +527,7 @@
 
   function drawSpark() {
     const svg = $("spark");
-    const W = 600, H = 80;
+    const W = 600, H = 96;
     if (!sparkData.length) { svg.innerHTML = ""; return; }
     const max = Math.max(1024, ...sparkData);
     const n = sparkData.length;
@@ -613,6 +617,10 @@
     });
 
     $("orbBtn").addEventListener("click", toggleConnection);
+    const orbWrap = document.querySelector(".orb-wrap");
+    if (orbWrap) orbWrap.addEventListener("click", (e) => {
+      if (!e.target.closest("#orbBtn")) toggleConnection();
+    });
     $("rotateBtn").addEventListener("click", reconnect);
     $("scanBtn").addEventListener("click", () => startScan(status ? status.settings.protocol : "auto"));
     $("serverScanBtn").addEventListener("click", () => startScan(serverProto));

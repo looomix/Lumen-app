@@ -8,247 +8,273 @@
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
+<div class="ambient" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
 <div class="app">
-  <aside class="sidebar">
+  <header class="topbar">
     <div class="brand">
-      <img src="/assets/logo.png" alt="Lumen" class="brand-logo">
-      <div>
-        <div class="brand-name">Lumen</div>
-        <div class="brand-sub" data-i18n="brand.tagline">Cloudflare WARP client</div>
-      </div>
+      <span class="brand-mark"><img src="/assets/logo.png" alt="Lumen" class="brand-logo"></span>
+      <span class="brand-copy">
+        <span class="brand-name">Lumen</span>
+        <span class="brand-sub" data-i18n="brand.tagline">Cloudflare WARP client</span>
+      </span>
     </div>
-    <nav class="nav">
-      <button class="nav-item active" data-page="home">
+
+    <nav class="nav" aria-label="Primary">
+      <button class="nav-item active" data-page="home" type="button">
         <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg>
         <span data-i18n="nav.home">Home</span>
       </button>
-      <button class="nav-item" data-page="servers">
+      <button class="nav-item" data-page="servers" type="button">
         <svg viewBox="0 0 24 24"><path d="M4 4h16v6H4zM4 14h16v6H4zM7 7h.01M7 17h.01"/></svg>
         <span data-i18n="nav.servers">Endpoints</span>
       </button>
-      <button class="nav-item" data-page="settings">
-        <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM19 12l2-1.5-2-3.5-2.3.9a7 7 0 0 0-1.7-1L14.5 4h-5L9 6.9a7 7 0 0 0-1.7 1L5 7 3 10.5 5 12l-2 1.5L5 17l2.3-.9c.5.4 1.1.7 1.7 1l.5 2.9h5l.5-2.9c.6-.3 1.2-.6 1.7-1L19 17l2-3.5z"/></svg>
+      <button class="nav-item" data-page="settings" type="button">
+        <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 .6 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.14.37.36.7.66.96.3.26.68.4 1.08.4H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.64z"/></svg>
         <span data-i18n="nav.settings">Settings</span>
       </button>
-      <button class="nav-item" data-page="about">
+      <button class="nav-item" data-page="about" type="button">
         <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8h.01M11 11h2v6h-2z"/></svg>
         <span data-i18n="nav.about">About</span>
       </button>
     </nav>
-    <div class="side-foot">
-      <div class="engine-pill">
-        <span class="dot ok" id="engineDot"></span>
-        <span id="engineText" data-i18n="engine.online">Engine online</span>
-      </div>
-      <div class="side-ver">Lumen Desktop v<span id="sideVersion">–</span></div>
+
+    <div class="top-actions">
+      <label class="select-wrap">
+        <span class="select-label" data-i18n="top.skin">Skin</span>
+        <select id="skinSelect"></select>
+      </label>
+      <label class="select-wrap">
+        <span class="select-label" data-i18n="top.language">Language</span>
+        <select id="langSelect"></select>
+      </label>
     </div>
-  </aside>
+  </header>
 
   <main class="main">
-    <header class="topbar">
-      <div class="page-title" id="pageTitle" data-i18n="nav.home">Home</div>
-      <div class="top-actions">
-        <label class="select-wrap">
-          <span class="select-label" data-i18n="top.skin">Skin</span>
-          <select id="skinSelect"></select>
-        </label>
-        <label class="select-wrap">
-          <span class="select-label" data-i18n="top.language">Language</span>
-          <select id="langSelect"></select>
-        </label>
-      </div>
-    </header>
-
-    <!-- HOME -->
-    <section class="page active" id="page-home">
-      <div class="hero card">
-        <div class="orb-wrap">
-          <div class="orb-ring"></div>
-          <div class="orb-ring ring2"></div>
-          <button class="orb" id="orbBtn" type="button" aria-label="Connect" aria-pressed="false">
-            <svg class="orb-icon" viewBox="0 0 24 24"><path d="M12 2v10M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
-          </button>
-        </div>
-        <div class="hero-state" aria-live="polite">
-          <span class="dot" id="stateDot"></span>
-          <span id="stateTitle" data-i18n="state.disconnected">Disconnected</span>
-        </div>
-        <div class="hero-msg" id="stateMsg" role="status" aria-live="polite">Ready</div>
-        <div class="hero-meta">
-          <div class="meta-item"><span class="meta-label" data-i18n="home.session">Session</span><span id="sessionTime">00:00:00</span></div>
-          <div class="meta-item"><span class="meta-label" data-i18n="home.protocol">Protocol</span><span id="activeProto">—</span></div>
-          <div class="meta-item"><span class="meta-label" data-i18n="home.modeLabel">Mode</span><span id="modeBadge">—</span></div>
-        </div>
-
-        <div class="proto-row" id="protoRow"></div>
-
-        <div class="hero-actions">
-          <button class="btn ghost" id="scanBtn" type="button" data-i18n="home.rescan">Rescan endpoints</button>
-          <button class="btn ghost" id="rotateBtn" type="button" data-i18n="home.reconnect">Reconnect</button>
-        </div>
-        <div class="scan-bar hidden" id="scanBar">
-          <div class="scan-fill" id="scanFill"></div>
-          <div class="scan-text" id="scanText"></div>
+    <div class="content">
+      <div class="page-head">
+        <div class="page-title" id="pageTitle" data-i18n="nav.home">Home</div>
+        <div class="engine-pill">
+          <span class="dot ok" id="engineDot"></span>
+          <span id="engineText" data-i18n="engine.online">Engine online</span>
+          <span class="ver-sep">·</span>
+          <span class="side-ver">v<span id="sideVersion">–</span></span>
         </div>
       </div>
 
-      <div class="stat-grid">
-        <div class="card stat">
-          <div class="stat-label" data-i18n="stat.exit">Exit IP</div>
-          <div class="stat-value" id="statExit">—</div>
-          <div class="stat-sub" id="statExitSub">—</div>
-        </div>
-        <div class="card stat">
-          <div class="stat-label" data-i18n="stat.node">Edge node</div>
-          <div class="stat-value" id="statNode">—</div>
-          <div class="stat-sub" id="statEndpoint">—</div>
-        </div>
-        <div class="card stat">
-          <div class="stat-label" data-i18n="stat.latency">Latency</div>
-          <div class="stat-value" id="statLatency">—</div>
-          <div class="stat-sub" id="statLoss">—</div>
-        </div>
-        <div class="card stat">
-          <div class="stat-label" data-i18n="stat.traffic">Traffic</div>
-          <div class="stat-value" id="statDown">↓ 0 B/s</div>
-          <div class="stat-sub" id="statUp">↑ 0 B/s</div>
-        </div>
-      </div>
+      <!-- HOME -->
+      <section class="page active" id="page-home">
+        <div class="hero-grid">
+          <article class="card connection-card">
+            <div class="conn-head">
+              <span class="status-pill">
+                <span class="dot" id="stateDot"></span>
+                <span id="stateTitle" data-i18n="state.disconnected">Disconnected</span>
+              </span>
+              <span class="warp-tag">WARP</span>
+            </div>
 
-      <div class="card traffic-card">
-        <div class="traffic-head">
-          <span data-i18n="traffic.title">Live throughput</span>
-          <span class="traffic-totals" id="trafficTotals">↓ 0 B · ↑ 0 B</span>
-        </div>
-        <svg class="spark" id="spark" viewBox="0 0 600 80" preserveAspectRatio="none"></svg>
-      </div>
+            <div class="orb-stage">
+              <div class="orb-glow" aria-hidden="true"></div>
+              <div class="orb-wrap">
+                <span class="orb-ring"></span>
+                <span class="orb-ring ring2"></span>
+                <button class="orb" id="orbBtn" type="button" aria-label="Connect" aria-pressed="false">
+                  <span class="orb-core">
+                    <svg class="orb-icon" viewBox="0 0 24 24"><path d="M12 2.8v9.4M6.4 6.4a8 8 0 1 0 11.2 0"/></svg>
+                  </span>
+                </button>
+              </div>
+            </div>
 
-      <details class="card log-card">
-        <summary data-i18n="logs.title">Engine log</summary>
-        <pre id="logBox" tabindex="0" aria-label="Engine log"></pre>
-      </details>
-    </section>
+            <div class="hero-msg" id="stateMsg" role="status" aria-live="polite">Ready</div>
 
-    <!-- SERVERS -->
-    <section class="page" id="page-servers">
-      <div class="card">
-        <div class="servers-head">
-          <div class="tabs" id="serverTabs"></div>
-          <button class="btn primary" id="serverScanBtn" data-i18n="servers.scan">Scan this protocol</button>
-        </div>
-        <div class="servers-summary" id="serversSummary">—</div>
-        <div class="table-wrap">
-          <table class="endpoint-table">
-            <thead>
-              <tr>
-                <th data-i18n="table.endpoint">Endpoint</th>
-                <th data-i18n="table.node">Edge node</th>
-                <th data-i18n="table.location">Location</th>
-                <th data-i18n="table.ping">Ping</th>
-                <th data-i18n="table.tunping">Tunnel ping</th>
-                <th data-i18n="table.loss">Loss</th>
-                <th data-i18n="table.state">State</th>
-              </tr>
-            </thead>
-            <tbody id="endpointBody"></tbody>
-          </table>
-        </div>
-        <div class="empty-note" id="serversEmpty" data-i18n="servers.empty">No cached scan for this protocol yet. Run a scan to discover working endpoints.</div>
-      </div>
-    </section>
+            <div class="hero-meta">
+              <div class="meta-item"><span class="meta-label" data-i18n="home.session">Session</span><span class="meta-value mono" id="sessionTime">00:00:00</span></div>
+              <div class="meta-item"><span class="meta-label" data-i18n="home.protocol">Protocol</span><span class="meta-value" id="activeProto">—</span></div>
+              <div class="meta-item"><span class="meta-label" data-i18n="home.modeLabel">Mode</span><span class="meta-value" id="modeBadge">—</span></div>
+            </div>
 
-    <!-- SETTINGS -->
-    <section class="page" id="page-settings">
-      <div class="card form-card">
-        <div class="card-title" data-i18n="settings.tunnel">Tunnel</div>
-        <div class="form-row">
-          <label for="setProtocol" data-i18n="settings.protocol">Preferred protocol</label>
-          <select id="setProtocol"></select>
-        </div>
-        <div class="form-row">
-          <label for="setMode" data-i18n="settings.mode">Tunnel mode</label>
-          <select id="setMode">
-            <option value="system-proxy" data-i18n="mode.systemProxy">System proxy (no admin)</option>
-            <option value="tun" data-i18n="mode.tun">TUN (global, admin)</option>
-          </select>
-        </div>
-        <div class="form-row">
-          <label for="setDns" data-i18n="settings.dns">DNS inside tunnel</label>
-          <select id="setDns">
-            <option value="1.1.1.1">1.1.1.1 (Cloudflare)</option>
-            <option value="1.0.0.1">1.0.0.1 (Cloudflare)</option>
-            <option value="8.8.8.8">8.8.8.8 (Google)</option>
-            <option value="9.9.9.9">9.9.9.9 (Quad9)</option>
-            <option value="223.5.5.5">223.5.5.5 (AliDNS)</option>
-          </select>
-        </div>
-        <div class="form-row">
-          <label for="setMtu" data-i18n="settings.mtu">MTU</label>
-          <input id="setMtu" type="number" min="1200" max="1500" step="10">
-        </div>
-        <div class="form-row">
-          <label for="setPort" data-i18n="settings.port">Local mixed proxy port</label>
-          <input id="setPort" type="number" min="1024" max="65535" step="1">
-        </div>
-        <div class="form-row">
-          <label for="setSample" data-i18n="settings.sample">Addresses sampled per subnet</label>
-          <input id="setSample" type="number" min="1" max="16" step="1">
-        </div>
-        <div class="form-row">
-          <label for="setIpv6" data-i18n="settings.ipv6">Enable IPv6 inside tunnel</label>
-          <input id="setIpv6" type="checkbox" class="switch">
-        </div>
-        <div class="form-row">
-          <label for="setAuto" data-i18n="settings.autoConnect">Auto-connect on engine start</label>
-          <input id="setAuto" type="checkbox" class="switch">
-        </div>
-        <div class="form-actions">
-          <button class="btn primary" id="saveSettings" data-i18n="settings.save">Save settings</button>
-          <button class="btn ghost" id="registerBtn" data-i18n="settings.register">Register new WARP device</button>
-          <span class="saved-note" id="savedNote" role="status" aria-live="polite"></span>
-        </div>
-      </div>
+            <div class="proto-block">
+              <div class="proto-row" id="protoRow"></div>
+            </div>
 
-      <div class="pending-note" id="pendingNote" role="status" aria-live="polite"></div>
+            <div class="hero-actions">
+              <button class="btn ghost" id="scanBtn" type="button" data-i18n="home.rescan">Rescan endpoints</button>
+              <button class="btn ghost" id="rotateBtn" type="button" data-i18n="home.reconnect">Reconnect</button>
+            </div>
+            <div class="scan-bar hidden" id="scanBar">
+              <div class="scan-fill" id="scanFill"></div>
+              <div class="scan-text" id="scanText"></div>
+            </div>
+          </article>
 
-      <div class="card form-card">
-        <div class="card-title" data-i18n="settings.cores">Sidecar cores</div>
-        <div class="core-row"><span>warpscout</span><span id="coreWarpscout">—</span></div>
-        <div class="core-row"><span>mihomo</span><span id="coreMihomo">—</span></div>
-        <div class="core-row"><span data-i18n="settings.account">WARP account</span><span id="coreAccount">—</span></div>
-        <div class="core-row"><span data-i18n="settings.elevated">Administrator</span><span id="coreElevated">—</span></div>
-        <p class="hint" data-i18n="settings.tunHint">TUN mode routes all system traffic through the tunnel and needs administrator rights. System proxy mode works without elevation and covers browsers and most desktop apps.</p>
-      </div>
-    </section>
+          <div class="side-col">
+            <article class="card insight-card">
+              <div class="eyebrow" data-i18n="stat.exit">Exit IP</div>
+              <div class="exit-ip mono" id="statExit">—</div>
+              <div class="exit-sub" id="statExitSub">—</div>
+              <div class="insight-split">
+                <div class="mini-stat">
+                  <div class="eyebrow" data-i18n="stat.node">Edge node</div>
+                  <div class="mini-val" id="statNode">—</div>
+                  <div class="mini-sub mono" id="statEndpoint">—</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="eyebrow" data-i18n="stat.latency">Latency</div>
+                  <div class="mini-val" id="statLatency">—</div>
+                  <div class="mini-sub" id="statLoss">—</div>
+                </div>
+              </div>
+            </article>
 
-    <!-- ABOUT -->
-    <section class="page" id="page-about">
-      <div class="card about-card">
-        <img src="/assets/logo.png" alt="Lumen" class="about-logo">
-        <div class="about-name">Lumen</div>
-        <div class="about-ver">v<span id="aboutVersion">–</span> · <span data-i18n="about.platform">Windows Desktop</span></div>
-        <p class="about-desc" data-i18n="about.desc">Lumen is an open-source Cloudflare WARP client. The desktop edition splits the engine into an independent background process with a localhost JSON API; this window is only the interface.</p>
+            <article class="card traffic-card">
+              <div class="card-head">
+                <span class="eyebrow" data-i18n="traffic.title">Live throughput</span>
+                <span class="traffic-totals mono" id="trafficTotals">↓ 0 B · ↑ 0 B</span>
+              </div>
+              <div class="rate-row">
+                <div class="rate down"><span class="rate-dot"></span><span id="statDown">↓ 0 B/s</span></div>
+                <div class="rate up"><span class="rate-dot"></span><span id="statUp">↑ 0 B/s</span></div>
+              </div>
+              <svg class="spark" id="spark" viewBox="0 0 600 96" preserveAspectRatio="none"></svg>
+            </article>
+          </div>
+        </div>
 
-        <div class="about-links">
-          <a class="btn primary" id="releasesLink" href="#" target="_blank" rel="noopener" data-i18n="about.releases">GitHub Releases</a>
-          <a class="btn ghost" id="mailLink" href="#" data-i18n="about.email">Email the author</a>
-          <button class="btn ghost" id="updateBtn" data-i18n="about.update">Check for updates</button>
-        </div>
-        <div class="update-note" id="updateNote"></div>
+        <details class="card log-card">
+          <summary>
+            <span class="log-title"><span class="log-icon"></span><span data-i18n="logs.title">Engine log</span></span>
+            <span class="log-hint">⌄</span>
+          </summary>
+          <pre id="logBox" tabindex="0" aria-label="Engine log"></pre>
+        </details>
+      </section>
 
-        <div class="about-section">
-          <div class="card-title" data-i18n="about.disclaimerTitle">Disclaimer</div>
-          <p class="disclaimer" data-i18n="about.disclaimer">Lumen is an open-source Cloudflare WARP client. It only forwards local traffic to Cloudflare's WARP egress and does not provide or operate any proxy or network-access service. Use it only where permitted by the laws and regulations of your country or region, your carrier's terms, and Cloudflare's terms of service; if prohibited in your country or region, do not download, install, or use it. Strictly no commercial use is permitted, including resale, paid services, bundling, or paid distribution. Provided "AS IS", without any express or implied warranty; you accept all consequences of use. Lumen is not affiliated with Cloudflare, Inc.</p>
+      <!-- SERVERS -->
+      <section class="page" id="page-servers">
+        <div class="card servers-card">
+          <div class="servers-head">
+            <div class="tabs" id="serverTabs"></div>
+            <button class="btn primary" id="serverScanBtn" type="button" data-i18n="servers.scan">Scan this protocol</button>
+          </div>
+          <div class="servers-summary" id="serversSummary">—</div>
+          <div class="table-wrap">
+            <table class="endpoint-table">
+              <thead>
+                <tr>
+                  <th data-i18n="table.endpoint">Endpoint</th>
+                  <th data-i18n="table.node">Edge node</th>
+                  <th data-i18n="table.location">Location</th>
+                  <th data-i18n="table.ping">Ping</th>
+                  <th data-i18n="table.tunping">Tunnel ping</th>
+                  <th data-i18n="table.loss">Loss</th>
+                  <th data-i18n="table.state">State</th>
+                </tr>
+              </thead>
+              <tbody id="endpointBody"></tbody>
+            </table>
+          </div>
+          <div class="empty-note" id="serversEmpty" data-i18n="servers.empty">No cached scan for this protocol yet. Run a scan to discover working endpoints.</div>
         </div>
-        <div class="about-section">
-          <div class="card-title" data-i18n="about.creditsTitle">Credits & licenses</div>
-          <p class="credits">Lumen Desktop · MIT License<br>warpscout scan engine · MIT License<br>mihomo routing core · GPL-3.0 (separate executable)</p>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="page" id="page-settings">
+        <div class="settings-grid">
+          <div class="card form-card">
+            <div class="card-title" data-i18n="settings.tunnel">Tunnel</div>
+            <div class="form-row">
+              <label for="setProtocol" data-i18n="settings.protocol">Preferred protocol</label>
+              <select id="setProtocol"></select>
+            </div>
+            <div class="form-row">
+              <label for="setMode" data-i18n="settings.mode">Tunnel mode</label>
+              <select id="setMode">
+                <option value="system-proxy" data-i18n="mode.systemProxy">System proxy (no admin)</option>
+                <option value="tun" data-i18n="mode.tun">TUN (global, admin)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="setDns" data-i18n="settings.dns">DNS inside tunnel</label>
+              <select id="setDns">
+                <option value="1.1.1.1">1.1.1.1 (Cloudflare)</option>
+                <option value="1.0.0.1">1.0.0.1 (Cloudflare)</option>
+                <option value="8.8.8.8">8.8.8.8 (Google)</option>
+                <option value="9.9.9.9">9.9.9.9 (Quad9)</option>
+                <option value="223.5.5.5">223.5.5.5 (AliDNS)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="setMtu" data-i18n="settings.mtu">MTU</label>
+              <input id="setMtu" type="number" min="1200" max="1500" step="10">
+            </div>
+            <div class="form-row">
+              <label for="setPort" data-i18n="settings.port">Local mixed proxy port</label>
+              <input id="setPort" type="number" min="1024" max="65535" step="1">
+            </div>
+            <div class="form-row">
+              <label for="setSample" data-i18n="settings.sample">Addresses sampled per subnet</label>
+              <input id="setSample" type="number" min="1" max="16" step="1">
+            </div>
+            <div class="form-row check-row">
+              <label for="setIpv6" data-i18n="settings.ipv6">Enable IPv6 inside tunnel</label>
+              <input id="setIpv6" type="checkbox" class="switch">
+            </div>
+            <div class="form-row check-row">
+              <label for="setAuto" data-i18n="settings.autoConnect">Auto-connect on engine start</label>
+              <input id="setAuto" type="checkbox" class="switch">
+            </div>
+            <div class="form-actions">
+              <button class="btn primary" id="saveSettings" data-i18n="settings.save">Save settings</button>
+              <button class="btn ghost" id="registerBtn" data-i18n="settings.register">Register new WARP device</button>
+              <span class="saved-note" id="savedNote" role="status" aria-live="polite"></span>
+            </div>
+            <p class="hint" data-i18n="settings.tunHint">TUN mode routes all system traffic through the tunnel and needs administrator rights. System proxy mode works without elevation and covers browsers and most desktop apps.</p>
+          </div>
+
+          <div class="side-col">
+            <div class="pending-note" id="pendingNote" role="status" aria-live="polite"></div>
+            <div class="card info-card">
+              <div class="card-title" data-i18n="settings.cores">Sidecar cores</div>
+              <div class="core-row"><span>warpscout</span><span class="core-val" id="coreWarpscout">—</span></div>
+              <div class="core-row"><span>mihomo</span><span class="core-val" id="coreMihomo">—</span></div>
+              <div class="core-row"><span data-i18n="settings.account">WARP account</span><span class="core-val" id="coreAccount">—</span></div>
+              <div class="core-row"><span data-i18n="settings.elevated">Administrator</span><span class="core-val" id="coreElevated">—</span></div>
+            </div>
+          </div>
         </div>
-        <div class="about-actions">
-          <button class="btn ghost danger" id="quitBtn" data-i18n="about.quit">Quit Lumen engine</button>
+      </section>
+
+      <!-- ABOUT -->
+      <section class="page" id="page-about">
+        <div class="card about-card">
+          <div class="about-hero">
+            <span class="about-halo"><img src="/assets/logo.png" alt="Lumen" class="about-logo"></span>
+            <div class="about-name">Lumen</div>
+            <div class="about-ver">v<span id="aboutVersion">–</span> · <span data-i18n="about.platform">Windows Desktop</span></div>
+            <p class="about-desc" data-i18n="about.desc">Lumen is an open-source Cloudflare WARP client. The desktop edition splits the engine into an independent background process with a localhost JSON API; this window is only the interface.</p>
+            <div class="about-links">
+              <a class="btn primary" id="releasesLink" href="#" target="_blank" rel="noopener" data-i18n="about.releases">GitHub Releases</a>
+              <a class="btn ghost" id="mailLink" href="#" data-i18n="about.email">Email the author</a>
+              <button class="btn ghost" id="updateBtn" data-i18n="about.update">Check for updates</button>
+            </div>
+            <div class="update-note" id="updateNote"></div>
+          </div>
+          <div class="about-section">
+            <div class="card-title" data-i18n="about.disclaimerTitle">Disclaimer</div>
+            <p class="disclaimer" data-i18n="about.disclaimer">Lumen is an open-source Cloudflare WARP client. It only forwards local traffic to Cloudflare's WARP egress and does not provide or operate any proxy or network-access service. Use it only where permitted by the laws and regulations of your country or region, your carrier's terms, and Cloudflare's terms of service; if prohibited in your country or region, do not download, install, or use it. Strictly no commercial use is permitted, including resale, paid services, bundling, or paid distribution. Provided "AS IS", without any express or implied warranty; you accept all consequences of use. Lumen is not affiliated with Cloudflare, Inc.</p>
+          </div>
+          <div class="about-section">
+            <div class="card-title" data-i18n="about.creditsTitle">Credits & licenses</div>
+            <p class="credits">Lumen Desktop · MIT License<br>warpscout scan engine · MIT License<br>mihomo routing core · GPL-3.0 (separate executable)</p>
+          </div>
+          <div class="about-actions">
+            <button class="btn ghost danger" id="quitBtn" data-i18n="about.quit">Quit Lumen engine</button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
 </div>
 <script src="/assets/i18n.js"></script>
