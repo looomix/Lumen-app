@@ -1,54 +1,55 @@
-# Lumen 1.6.0 - Release Notes
+# Lumen 1.6.1 - Release Notes
 
 ## Highlights
 
-- **Windows desktop edition**: native `Lumen.exe` launcher + separate background engine process
-  (`lumen-engine.exe`) with a token-protected local HTTP API and an embedded web UI. The UI only
-  renders state; all networking runs in the engine daemon.
-- **11 UI languages** on both Android and Windows: English, 简体中文, 繁體中文, Français, Deutsch,
-  Español, Português, 日本語, 한국어, Русский, हिन्दी, plus "Follow system" that resolves against the
-  device locale.
-- **9 selectable skins** on both platforms: System, Dark, Light, Midnight, Ocean, Aurora, Sunset,
-  Sakura, Nord - picked from a dropdown in Settings.
-- **Project links and contact** are now permanently shown in Settings -> About (release page and
-  e-mail), and the in-app update check opens the release page.
-- **Project language**: all source code, comments, build scripts, workflows and documentation are
-  written in English; Chinese text remains only inside the localization tables.
+- **Hardened desktop daemon**: single-instance mutex, `instance_id` verified by the launcher,
+  one-time bootstrap login exchanged for an `HttpOnly; SameSite=Strict` session cookie, no tokens in
+  URLs, Host/Origin/cross-site request checks and strict JSON validation.
+- **Crash-safe state**: atomic JSON writes with backups, corrupt-file quarantine, system-proxy
+  journal that restores settings only when they still point to Lumen, mihomo config ownership
+  secret, Job Object child supervision and automatic recovery from failed health probes.
+- **Expanded endpoint pools**: MASQUE gateways grown to 9 IPv4 + 6 IPv6 ingress hosts across the
+  7 documented UDP ports (when IPv6 is available); Android WireGuard pool grown to 18 hosts x 7
+  ports. Cloudflare's port set is fixed by its firewall documentation; extra capacity comes from
+  additional documented anycast ingress addresses.
+- **Android lifecycle fixes**: cancellable connect jobs, joiner-safe teardown, network-change
+  debouncing and reconnect, main-thread blocking removed, log redaction and bounded log persistence,
+  semver-aware update checks.
+- **11 UI languages** (English, 简体中文, 繁體中文, Français, Deutsch, Español, Português, 日本語,
+  한국어, Русский, हिन्दी) and **9 selectable skins** (System, Dark, Light, Midnight, Ocean, Aurora,
+  Sunset, Sakura, Nord) on both Android and Windows.
+- **Project links** remain in Settings -> About only; README files intentionally contain no release
+  page, contact e-mail or account name.
+
+## Desktop
+
+- `Lumen.exe` launcher and separate `lumen-engine.exe` daemon; the UI talks only to the local HTTP
+  API.
+- Pinned `warpscout` 0.19.0 and `mihomo` 1.19.35 downloads with archive size/SHA-256 verification
+  and a `cores/manifest.json` record.
+- Redacted incremental log paging, deduplicated repeated lines, settings validation with pending
+  restart fields, cached ETag-aware update checks.
+- New Go unit tests cover validation, redaction, atomic storage recovery, log paging, authentication,
+  origin checks, CSP headers and request validation.
 
 ## Android
 
-- Rewritten localization layer (`ui/i18n/I18n.kt`, generated `L10n.kt`) keyed by English source
-  strings with `tr()` / `trf()` helpers; 189 strings translated into 10 languages.
-- Language and skin pickers switched from segmented buttons to dropdowns.
-- About card always shows the GitHub Releases link and the contact e-mail address.
-- Notifications, VPN service hints and error messages are localized.
-- Version 1.6.0 (versionCode 24).
-
-## Windows desktop
-
-- Launcher (`Lumen.exe`): starts the engine hidden, reads `engine.json` (port + token), opens the UI
-  in an app-mode Edge/Chrome window with an isolated profile.
-- Engine (`lumen-engine.exe`): pure Go standard library; no runtime dependencies.
-  - WARP registration and endpoint scanning through bundled `warpscout.exe`.
-  - Data plane through bundled `mihomo.exe`; protocols: auto (MASQUE H3/H2 race), MASQUE H3,
-    MASQUE H2, WireGuard, AmneziaWG.
-  - Endpoint scan cache (6 h per protocol), top-3 candidates verified through the local proxy before
-    being reported as connected, live exit IP/colo via `cdn-cgi/trace`.
-  - System proxy mode (saves and restores HKCU Internet Settings) and TUN mode (requires
-    administrator).
-  - Live traffic counters, latency probing, bounded log ring, update check against GitHub releases.
-- Embedded UI with the same 11 languages and 9 skins as Android.
+- Version 1.6.1 (versionCode 25); signed release APKs built from the current embedded Go engine.
+- JNI facade with safe start/stop wrappers, non-blocking stop and session cleanup.
+- Atomic channel storage, bounded per-network cache, secret redaction, and JVM unit tests for cache,
+  redaction, semver, endpoint matrix and update parsing.
 
 ## Packaging
 
-- `dist/Lumen-Android-1.6.0/` - universal debug APK plus arm64-v8a, armeabi-v7a and x86_64 APKs.
-- `dist/Lumen-Desktop-win64/` - `Lumen.exe`, `lumen-engine.exe`, `cores/` (warpscout, mihomo and
-  their license texts) and `README.txt`.
+- Release asset `Lumen-Android-1.6.1.zip` - `Lumen-1.6.1-universal.apk` (all ABIs),
+  `Lumen-1.6.1-arm64-v8a.apk`, `Lumen-1.6.1-armeabi-v7a.apk`, `Lumen-1.6.1-x86_64.apk`.
+- Release asset `Lumen-Desktop-win64.zip` - `Lumen.exe`, `lumen-engine.exe`, `cores/` (warpscout,
+  mihomo and their license texts) and `README.txt`.
 
 ## Known limitations
 
 - Desktop TUN mode requires elevation; system-proxy mode only covers applications that honour the
   Windows system proxy.
 - The desktop app window relies on Microsoft Edge or Google Chrome being installed.
-- First run of the desktop engine needs network access to GitHub if the bundled cores are missing.
-- Debug APKs are signed with the Android debug key and are intended for testing.
+- Actual connectivity of every new endpoint depends on the local network and ISP; the app scans and
+  ranks candidates rather than assuming any single ingress is reachable.

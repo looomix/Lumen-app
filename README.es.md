@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
   <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.0" src="https://img.shields.io/badge/version-1.6.0-orange.svg">
+  <img alt="Version: 1.6.1" src="https://img.shields.io/badge/version-1.6.1-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 

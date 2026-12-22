@@ -13,8 +13,8 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
   <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.0" src="https://img.shields.io/badge/version-1.6.0-orange.svg">
-  <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
+  <img alt="Version: 1.6.1" src="https://img.shields.io/badge/version-1.6.1-orange.svg">
+  <a href="actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
 <p align="center">
@@ -49,7 +49,7 @@ node, subscription or network-access service.
 | Area | Details |
 | --- | --- |
 | Protocols | MASQUE HTTP/3 (UDP 443), MASQUE HTTP/2 (TCP 443), WireGuard (UDP 2408), auto race with fallback |
-| Endpoints | WARP registration, endpoint scanning ranked by real handshake latency, per-network cache, manual rotation, cached top-3 failover |
+| Endpoints | WARP registration, expanded MASQUE gateway pools (9 IPv4 + 6 IPv6 ingress hosts × 7 UDP ports when IPv6 is available), Android WireGuard pool (18 hosts × 7 ports), endpoint scanning ranked by real handshake latency, per-network cache, manual rotation, cached top-3 failover |
 | DNS | Cloudflare / Google / AliDNS, applied inside the tunnel |
 | Per-app routing (Android) | Off, include list, exclude list |
 | Desktop routing | System proxy mode (default) or TUN mode (requires administrator) |
@@ -145,17 +145,23 @@ Lumen-Desktop-win64\
 How it works:
 
 1. `Lumen.exe` checks `engine.json` in the app data directory (`%APPDATA%\Lumen`, or `-home <dir>`,
-   or `LUMEN_HOME`) and starts `lumen-engine.exe` as a detached background process if it is not
+   or `LUMEN_HOME`), verifies the running engine through `/api/health` (including its per-process
+   `instance_id`), and starts `lumen-engine.exe` as a detached background process if it is not
    already running.
-2. `lumen-engine.exe` picks a free localhost port, writes `engine.json` (port + random API token),
-   registers a WARP account on first use via `warpscout`, scans endpoints, renders a mihomo config
-   for the chosen protocol and supervises the `mihomo.exe` child process.
-3. The UI is served by the engine at `http://127.0.0.1:<port>/?token=<token>` and is opened by the
-   launcher in an app-mode browser window with its own profile directory. Every API call carries
-   `X-Lumen-Token` (or `?token=`).
+2. `lumen-engine.exe` acquires a single-instance lock (`lumen-engine.lock`), picks a free localhost
+   port, atomically writes `engine.json` (port + random master token + `instance_id`), registers a
+   WARP account on first use via `warpscout`, scans endpoints, renders a mihomo config for the
+   chosen protocol and supervises the `mihomo.exe` child process in a Windows Job Object.
+3. The launcher calls `POST /api/bootstrap` with the master token in `X-Lumen-Token`, then opens
+   `http://127.0.0.1:<port>/#bootstrap=<code>` in an app-mode browser window with its own profile
+   directory. The UI exchanges the one-time 90-second code via `POST /api/session` for a 24-hour
+   `HttpOnly; SameSite=Strict` `lumen_session` cookie; subsequent API calls are same-origin and
+   cookie-authenticated. Tokens never appear in URLs, query strings or browser history.
 4. Connecting succeeds only after the engine can fetch `cloudflare.com/cdn-cgi/trace` through the
    local mixed proxy, which proves the tunnel carries real traffic. In system-proxy mode the engine
-   saves the previous HKCU proxy settings and restores them on disconnect or exit.
+   journals the previous HKCU proxy settings in `proxy-backup.json` and restores them on disconnect
+   or exit only if the current proxy still points to Lumen's own port. A 60-second health probe and
+   supervisor restart the data plane if mihomo exits unexpectedly.
 
 Useful flags and environment variables:
 
@@ -163,21 +169,29 @@ Useful flags and environment variables:
 - `lumen-engine.exe -home <dir>` – use a custom data directory; `-version` – print version.
 - `LUMEN_HOME` – overrides the data directory; `LUMEN_CORE_DIR` – overrides the `cores` directory.
 
-API surface (all JSON, localhost only):
+API surface (all JSON, localhost only; `/api/health`, `/api/bootstrap` and `/api/session` are the
+only unauthenticated entry points and are protected by Host/Origin checks):
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/health` | liveness check (no token) |
-| GET | `/api/status` | state, protocol, endpoint, exit IP/colo, latency, traffic, settings, logs |
+| GET | `/api/health` | liveness check (no token): ok, version, pid, uptime, instance_id |
+| POST | `/api/bootstrap` | master-token header only; returns a one-time 90-second UI login code |
+| POST | `/api/session` | exchange the one-time code for the `HttpOnly; SameSite=Strict` `lumen_session` cookie (24 h) |
+| GET | `/api/status` | state, protocol, endpoint, exit IP/colo, latency, traffic, settings, logs, pending restart |
 | POST | `/api/connect` | `{ "protocol": "auto\|masque\|masque-h2\|wg\|awg", "mode": "proxy\|tun" }` |
 | POST | `/api/disconnect` | stop tunnel and restore system proxy |
 | POST | `/api/scan` | `{ "protocol": "...", "force": true }` rescan endpoints |
 | POST | `/api/register` | create a new WARP account |
-| GET / PUT | `/api/settings` | read / update settings |
+| GET / PUT | `/api/settings` | read / update settings (validated; reports pending fields) |
 | GET | `/api/endpoints?protocol=` | cached scan results |
-| GET | `/api/logs` | recent engine log lines |
-| GET | `/api/update` | latest release tag from GitHub |
-| POST | `/api/quit` | stop the engine |
+| GET | `/api/logs?since=&n=` | recent engine log lines, redacted, with incremental IDs |
+| GET | `/api/update` | latest release tag from GitHub (cached, ETag-aware) |
+| POST | `/api/quit` | stop the engine gracefully and restore the proxy |
+
+Authenticated endpoints accept either the `X-Lumen-Token` master-token header (used by the launcher
+and local tooling) or the `lumen_session` cookie (used by the embedded UI). Query-string tokens are
+rejected; unknown JSON fields, missing `application/json` content types and cross-site requests are
+also rejected.
 
 Notes and limits:
 
@@ -192,20 +206,25 @@ Notes and limits:
 
 | Package | Contents |
 | --- | --- |
-| `dist/Lumen-Android-1.6.0/` | `app-universal-debug.apk` (all ABIs), `app-arm64-v8a-debug.apk`, `app-armeabi-v7a-debug.apk`, `app-x86_64-debug.apk` |
-| `dist/Lumen-Desktop-win64/` | `Lumen.exe`, `lumen-engine.exe`, `cores/` (warpscout, mihomo, licenses), `README.txt` |
+| Release asset `Lumen-Android-1.6.1.zip` | `Lumen-1.6.1-universal.apk` (all ABIs), `Lumen-1.6.1-arm64-v8a.apk`, `Lumen-1.6.1-armeabi-v7a.apk`, `Lumen-1.6.1-x86_64.apk` |
+| Release asset `Lumen-Desktop-win64.zip` | `Lumen.exe`, `lumen-engine.exe`, `cores/` (warpscout, mihomo, licenses), `README.txt` |
 
-Debug APKs are signed with the standard Android debug key and are meant for device testing. Build a
-release APK with your own keystore before publishing.
+Release APKs are signed with the project's release keystore, which is kept outside the repository
+and supplied through `keystore.properties` or the `LUMEN_STORE_*` / `LUMEN_KEY_*` environment
+variables. Rebuild `liblumenengine.so` with `engine/scripts/build-android.sh` (Android NDK r27)
+before packaging so the APK carries the current engine.
 
 ## Security and privacy
 
 - No analytics, no telemetry, no advertising SDKs, no crash reporting.
 - Logs stay in memory (bounded ring buffer), are redacted before storage, and disappear with the
   process. Application backup is disabled on Android.
-- The desktop engine API binds to `127.0.0.1` only and requires a random per-launch token.
-- The Windows system proxy settings you had before connecting are saved and restored on disconnect
-  or shutdown.
+- The desktop engine API binds to `127.0.0.1` only. The master token stays in `engine.json` (user-only
+  data directory) and is exchanged by the launcher for a one-time bootstrap code; the UI keeps only
+  an `HttpOnly; SameSite=Strict` session cookie. API requests reject query tokens and cross-site
+  origins.
+- The Windows system proxy settings you had before connecting are journaled and restored on disconnect
+  or shutdown only when they still point to Lumen's own port.
 
 See [DISCLAIMER.md](DISCLAIMER.md) for the full terms of use, warranty disclaimer and limitation of
 liability. By installing or using Lumen you accept those terms.

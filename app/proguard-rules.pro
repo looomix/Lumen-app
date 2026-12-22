@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# Lumen 1.6.0 - R8 rules
+# Lumen 1.6.1 - R8 rules
 #
 # Three categories must be kept verbatim, otherwise the release build installs
 # but crashes on the first call:
