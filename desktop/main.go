@@ -9,23 +9,22 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/looomix/lumen/desktop/internal/engine"
-	"github.com/looomix/lumen/desktop/internal/winsys"
 )
 
 type engineInfo struct {
-	Port  int    `json:"port"`
-	Token string `json:"token"`
-	PID   int    `json:"pid"`
+	Port       int    `json:"port"`
+	Token      string `json:"token"`
+	PID        int    `json:"pid"`
+	InstanceID string `json:"instance_id"`
 }
 
 func main() {
@@ -42,8 +41,8 @@ func main() {
 	infoPath := filepath.Join(home, "engine.json")
 
 	if *stopFlag {
-		if info, err := readInfo(infoPath); err == nil {
-			post(fmt.Sprintf("http://127.0.0.1:%d/api/quit?token=%s", info.Port, info.Token))
+		if info, err := readInfo(infoPath); err == nil && info.Port > 0 && info.Token != "" {
+			postWithToken(fmt.Sprintf("http://127.0.0.1:%d/api/quit", info.Port), info.Token)
 		}
 		return
 	}
@@ -53,10 +52,14 @@ func main() {
 		showError(fmt.Sprintf("Lumen engine could not be started.\n\n%v\n\nData folder: %s", err, home))
 		return
 	}
-
-	url := fmt.Sprintf("http://127.0.0.1:%d/?token=%s", info.Port, info.Token)
-	if err := openAppWindow(home, url); err != nil {
-		showError(fmt.Sprintf("Could not open the Lumen window.\n\n%v\n\nOpen this address in a browser instead:\n%s", err, url))
+	code, err := createBootstrap(info)
+	if err != nil {
+		showError(fmt.Sprintf("Could not start a secure UI session.\n\n%v", err))
+		return
+	}
+	uiURL := fmt.Sprintf("http://127.0.0.1:%d/#bootstrap=%s", info.Port, url.QueryEscape(code))
+	if err := openAppWindow(home, uiURL); err != nil {
+		showError(fmt.Sprintf("Could not open the Lumen window.\n\n%v\n\nOpen this address in a browser instead:\n%s", err, uiURL))
 	}
 }
 
@@ -70,18 +73,31 @@ func readInfo(path string) (engineInfo, error) {
 	return info, err
 }
 
-func healthOK(port int) bool {
+func healthOK(port int, instanceID string) bool {
 	client := &http.Client{Timeout: 1200 * time.Millisecond}
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/health", port))
 	if err != nil {
 		return false
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	if instanceID == "" {
+		return false
+	}
+	var h struct {
+		OK         bool   `json:"ok"`
+		InstanceID string `json:"instance_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16*1024)).Decode(&h); err != nil {
+		return false
+	}
+	return h.OK && h.InstanceID == instanceID
 }
 
 func ensureEngine(home, infoPath string) (engineInfo, error) {
-	if info, err := readInfo(infoPath); err == nil && info.Port > 0 && info.Token != "" && healthOK(info.Port) {
+	if info, err := readInfo(infoPath); err == nil && info.Port > 0 && info.Token != "" && healthOK(info.Port, info.InstanceID) {
 		return info, nil
 	}
 	engineExe := os.Getenv("LUMEN_ENGINE")
@@ -96,18 +112,13 @@ func ensureEngine(home, infoPath string) (engineInfo, error) {
 	if _, err := os.Stat(engineExe); err != nil {
 		return engineInfo{}, fmt.Errorf("lumen-engine.exe not found next to Lumen.exe")
 	}
-	cmd := exec.Command(engineExe, "-home", home)
-	cmd.Dir = home
-	winsys.HideWindow(cmd)
-	cmd.SysProcAttr.CreationFlags |= 0x00000008 // DETACHED_PROCESS
-	if err := cmd.Start(); err != nil {
+	if err := startEngineProcess(engineExe, home); err != nil {
 		return engineInfo{}, fmt.Errorf("start engine: %w", err)
 	}
-	_ = cmd.Process.Release()
 
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if info, err := readInfo(infoPath); err == nil && info.Port > 0 && info.Token != "" && healthOK(info.Port) {
+		if info, err := readInfo(infoPath); err == nil && info.Port > 0 && info.Token != "" && healthOK(info.Port, info.InstanceID) {
 			return info, nil
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -115,69 +126,53 @@ func ensureEngine(home, infoPath string) (engineInfo, error) {
 	return engineInfo{}, fmt.Errorf("timed out waiting for the engine to answer")
 }
 
-func openAppWindow(home, url string) error {
-	candidates := []string{}
-	if v := os.Getenv("LUMEN_UI_BROWSER"); v != "" {
-		candidates = append(candidates, v)
+func createBootstrap(info engineInfo) (string, error) {
+	client := &http.Client{Timeout: 3 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/bootstrap", info.Port), bytes.NewReader([]byte("{}")))
+	if err != nil {
+		return "", err
 	}
-	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
-		if base == "" {
-			continue
-		}
-		candidates = append(candidates,
-			filepath.Join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
-			filepath.Join(base, "Google", "Chrome", "Application", "chrome.exe"),
-		)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Lumen-Token", info.Token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
 	}
-	profileDir := filepath.Join(home, "ui-profile")
-	_ = os.MkdirAll(profileDir, 0o755)
-
-	for _, browser := range candidates {
-		if browser == "" {
-			continue
-		}
-		if _, err := os.Stat(browser); err != nil {
-			continue
-		}
-		cmd := exec.Command(browser,
-			"--app="+url,
-			"--user-data-dir="+profileDir,
-			"--window-size=1240,820",
-			"--no-first-run",
-			"--no-default-browser-check",
-			"--disable-extensions",
-			"--disable-background-mode",
-			"--disable-features=msEdgeSidebarV2,msEdgeWallet,msEdgeSplitScreen",
-		)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: false}
-		if err := cmd.Start(); err != nil {
-			continue
-		}
-		_ = cmd.Wait()
-		return nil
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("bootstrap HTTP %d", resp.StatusCode)
 	}
-	// Fallback: hand the URL to the default browser.
-	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("no Chromium browser found and the default handler failed: %w", err)
+	var out struct {
+		Code string `json:"code"`
 	}
-	_ = cmd.Wait()
-	return nil
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16*1024)).Decode(&out); err != nil {
+		return "", err
+	}
+	if out.Code == "" {
+		return "", fmt.Errorf("empty bootstrap code")
+	}
+	return out.Code, nil
 }
 
-func post(url string) {
+func postWithToken(target, token string) {
 	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Post(url, "application/json", bytes.NewReader([]byte("{}")))
+	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader([]byte("{}")))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Lumen-Token", token)
+	resp, err := client.Do(req)
 	if err == nil {
 		resp.Body.Close()
 	}
 }
 
-func showError(msg string) {
-	// Use the Windows message box so errors are visible in a GUI build.
-	user32 := syscall.NewLazyDLL("user32.dll")
-	proc := user32.NewProc("MessageBoxW")
-	title, _ := syscall.UTF16PtrFromString("Lumen")
-	text, _ := syscall.UTF16PtrFromString(strings.ReplaceAll(msg, "\n", "\r\n"))
-	proc.Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), 0x10)
+func launchBrowser(exe string, args ...string) error {
+	cmd := exec.Command(exe, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_ = cmd.Wait()
+	return nil
 }

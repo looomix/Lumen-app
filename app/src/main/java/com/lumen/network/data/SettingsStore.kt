@@ -11,6 +11,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.lumenDataStore: DataStore<Preferences> by preferencesDataStore(name = "lumen_settings")
@@ -57,6 +60,54 @@ object Keys {
     val disclaimerAccepted = booleanPreferencesKey("disclaimer_accepted")
 }
 
+/** Ordered per-network cache helpers with LRU eviction. */
+object NetCache {
+    const val MAX_NET_KEYS = 8
+
+    fun parse(raw: String): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        if (raw.isBlank()) return out
+        try {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                for (i in 0 until arr.length()) {
+                    val pair = arr.optJSONArray(i) ?: continue
+                    val k = pair.optString(0)
+                    val v = pair.optString(1)
+                    if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+                }
+            } else {
+                val obj = JSONObject(trimmed)
+                obj.keys().forEach { k ->
+                    val v = obj.optString(k)
+                    if (v.isNotBlank()) out[k] = v
+                }
+            }
+        } catch (_: Exception) {
+            return LinkedHashMap()
+        }
+        return out
+    }
+
+    fun put(existing: Map<String, String>, key: String, value: String, max: Int = MAX_NET_KEYS): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in existing) if (k != key) out[k] = v
+        out[key] = value
+        while (out.size > max) {
+            val oldest = out.keys.firstOrNull() ?: break
+            out.remove(oldest)
+        }
+        return out
+    }
+
+    fun encode(map: Map<String, String>): String {
+        val arr = JSONArray()
+        for ((k, v) in map) arr.put(JSONArray().put(k).put(v))
+        return arr.toString()
+    }
+}
+
 class SettingsStore(private val context: Context) {
 
     val settings: Flow<LumenSettings> = context.lumenDataStore.data.map { p ->
@@ -85,11 +136,12 @@ class SettingsStore(private val context: Context) {
 
     suspend fun rememberMasqueRank(netKey: String, rankJson: String) {
         if (netKey.isBlank() || rankJson.isBlank()) return
-        val current = LinkedHashMap(parseHostMap(context.lumenDataStore.data.first()[Keys.masqueRankByNet] ?: ""))
-        current[netKey] = rankJson
-        while (current.size > MAX_NET_KEYS) current.remove(current.keys.first())
-        context.lumenDataStore.edit {
-            it[Keys.masqueRankByNet] = JSONObject(current as Map<*, *>).toString()
+        cacheMutex.withLock {
+            val latest = parseHostMap(context.lumenDataStore.data.first()[Keys.masqueRankByNet] ?: "")
+            val next = NetCache.put(latest, netKey, rankJson)
+            context.lumenDataStore.edit {
+                it[Keys.masqueRankByNet] = NetCache.encode(next)
+            }
         }
     }
 
@@ -99,35 +151,21 @@ class SettingsStore(private val context: Context) {
 
     suspend fun rememberMasqueHost(netKey: String, host: String) {
         if (netKey.isBlank() || host.isBlank()) return
-        val current = parseHostMap(context.lumenDataStore.data.first()[Keys.masqueLastGoodByNet] ?: "")
-        val merged = LinkedHashMap(current)
-        merged[netKey] = host
-        while (merged.size > MAX_NET_KEYS) merged.remove(merged.keys.first())
-        val json = JSONObject(merged as Map<*, *>).toString()
-        context.lumenDataStore.edit {
-            it[Keys.masqueLastGoodByNet] = json
-            it[Keys.masqueLastGood] = host
+        cacheMutex.withLock {
+            val latest = parseHostMap(context.lumenDataStore.data.first()[Keys.masqueLastGoodByNet] ?: "")
+            val next = NetCache.put(latest, netKey, host)
+            val json = NetCache.encode(next)
+            context.lumenDataStore.edit {
+                it[Keys.masqueLastGoodByNet] = json
+                it[Keys.masqueLastGood] = host
+            }
         }
     }
 
     companion object {
-        private const val MAX_NET_KEYS = 8
+        private val cacheMutex = Mutex()
 
-
-        private fun parseHostMap(raw: String): Map<String, String> {
-            if (raw.isBlank()) return emptyMap()
-            return try {
-                val o = JSONObject(raw)
-                buildMap {
-                    o.keys().forEach { k ->
-                        val v = o.optString(k)
-                        if (v.isNotBlank()) put(k, v)
-                    }
-                }
-            } catch (_: Exception) {
-                emptyMap()
-            }
-        }
+        internal fun parseHostMap(raw: String): Map<String, String> = NetCache.parse(raw)
 
         private fun parseList(raw: String): List<String> {
             if (raw.isBlank()) return emptyList()

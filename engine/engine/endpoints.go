@@ -26,9 +26,19 @@ var (
 	h3Ports = []int{443, 8443, 500, 1701, 4500, 4443, 8095}
 	h2Ports = []int{443, 8443, 2053, 2096, 2087, 2083}
 
-	ingressV4 = []string{"162.159.198.2", "162.159.198.1", "162.159.199.2", "162.159.199.1"}
+	// Cloudflare documents the MASQUE ingress ranges as 162.159.197.0/24 and 2606:4700:102::/48;
+	// 162.159.198/199.x and 2606:4700:103/104:: are the long-standing anycast gateways used by
+	// usque and similar clients. Extra representatives from the documented ranges are appended as
+	// fallbacks so the primary pool order and its measured latency profile stay unchanged.
+	ingressV4 = []string{
+		"162.159.198.2", "162.159.198.1", "162.159.199.2", "162.159.199.1",
+		"162.159.197.1", "162.159.197.2", "162.159.197.3", "162.159.198.3", "162.159.199.3",
+	}
 	// IPv6 gateways are only added when the device has a global IPv6 egress; otherwise each would just time out.
-	ingressV6 = []string{"2606:4700:103::1", "2606:4700:103::2", "2606:4700:104::1", "2606:4700:104::2"}
+	ingressV6 = []string{
+		"2606:4700:103::1", "2606:4700:103::2", "2606:4700:104::1", "2606:4700:104::2",
+		"2606:4700:102::1", "2606:4700:102::2",
+	}
 
 	// SNI candidates. The first is what the official client uses; the other three come from the Warp-Masque endpoint list
 	// and rotate only after a handshake failure on the same gateway, so a working combination is not broken upfront.
@@ -39,10 +49,11 @@ var (
 		"zt-masque.cloudflareclient.com",
 	}
 
-	// Maximum candidates per session. Fully expanded across 8 gateways (4 v4 + 4 v6),
-	// no longer truncated to the first two IPs; serial fallback tries 4 per round so long plans do not slow connects.
-	maxH3Candidates = 56 // 8 gateways x 7 ports
-	maxH2Candidates = 48 // 8 gateways x 6 ports
+	// Maximum candidates per session. Fully expanded across the whole gateway pool
+	// (9 IPv4 + up to 6 IPv6 gateways) x the documented protocol ports; serial fallback
+	// tries 4 per round so long plans do not make the first connect attempt wait on all of them.
+	maxH3Candidates = 15 * 7 // 105 candidates: 15 gateways x 7 UDP ports
+	maxH2Candidates = 15 * 6 // 90 candidates: 15 gateways x 6 TCP ports
 )
 
 // endpoint is one candidate in the plan: protocol + IP + port + SNI for that attempt.

@@ -98,6 +98,40 @@ func TestBuildPlanStrikesGoLast(t *testing.T) {
 	}
 }
 
+func TestBuildPlanGatewayPoolExpanded(t *testing.T) {
+	plan := buildPlan("auto", "", "", "", nil)
+	hosts := map[string]bool{}
+	h3PortsSeen := map[int]bool{}
+	h2PortsSeen := map[int]bool{}
+	for _, a := range plan {
+		hosts[a.ip] = true
+		if a.useH2 {
+			h2PortsSeen[a.port] = true
+		} else {
+			h3PortsSeen[a.port] = true
+		}
+	}
+	wantHosts := len(ingressV4)
+	if v6Available() {
+		wantHosts += len(ingressV6)
+	}
+	if len(hosts) < wantHosts {
+		t.Fatalf("gateway pool incomplete: got %d hosts, want %d", len(hosts), wantHosts)
+	}
+	if len(ingressV4) < 8 || len(ingressV6) < 4 {
+		t.Fatalf("documented fallback gateways were removed: v4=%d v6=%d", len(ingressV4), len(ingressV6))
+	}
+	if len(h3PortsSeen) != len(h3Ports) {
+		t.Fatalf("H3 port pool not fully expanded: got %v want %v", h3PortsSeen, h3Ports)
+	}
+	if len(h2PortsSeen) != len(h2Ports) {
+		t.Fatalf("H2 port pool not fully expanded: got %v want %v", h2PortsSeen, h2Ports)
+	}
+	if len(plan) < 80 {
+		t.Fatalf("expected an expanded matrix, got only %d candidates", len(plan))
+	}
+}
+
 func TestBuildPlanH3Only(t *testing.T) {
 	for _, a := range buildPlan("h3", "", "", "", nil) {
 		if a.useH2 {

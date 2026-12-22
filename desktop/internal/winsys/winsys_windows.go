@@ -1,30 +1,43 @@
 //go:build windows
 
-// Package winsys contains small Windows-only helpers: registry access, WinINet
-// notifications, elevation checks and hidden process spawning. It uses only the
-// Go standard library so the desktop build has no external dependencies.
+// Package winsys contains small platform helpers: registry/WinINet proxy access,
+// elevation checks, hidden process spawning, Job Objects and single-instance locks.
+// It uses only the Go standard library so the desktop build has no external dependencies.
 package winsys
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
 var (
-	advapi32               = syscall.NewLazyDLL("advapi32.dll")
-	procRegOpenKeyExW      = advapi32.NewProc("RegOpenKeyExW")
-	procRegQueryValueExW   = advapi32.NewProc("RegQueryValueExW")
-	procRegSetValueExW     = advapi32.NewProc("RegSetValueExW")
-	procRegDeleteValueW    = advapi32.NewProc("RegDeleteValueW")
-	procRegCloseKey        = advapi32.NewProc("RegCloseKey")
-	wininet                = syscall.NewLazyDLL("wininet.dll")
-	procInternetSetOptionW = wininet.NewProc("InternetSetOptionW")
+	advapi32                  = syscall.NewLazyDLL("advapi32.dll")
+	procRegOpenKeyExW         = advapi32.NewProc("RegOpenKeyExW")
+	procRegQueryValueExW      = advapi32.NewProc("RegQueryValueExW")
+	procRegSetValueExW        = advapi32.NewProc("RegSetValueExW")
+	procRegDeleteValueW       = advapi32.NewProc("RegDeleteValueW")
+	procRegCloseKey           = advapi32.NewProc("RegCloseKey")
+	wininet                   = syscall.NewLazyDLL("wininet.dll")
+	procInternetSetOptionW    = wininet.NewProc("InternetSetOptionW")
+	kernel32                  = syscall.NewLazyDLL("kernel32.dll")
+	procCreateMutexW          = kernel32.NewProc("CreateMutexW")
+	procCreateJobObjectW      = kernel32.NewProc("CreateJobObjectW")
+	procSetInformationJobObj  = kernel32.NewProc("SetInformationJobObject")
+	procAssignProcessToJobObj = kernel32.NewProc("AssignProcessToJobObject")
+	procOpenProcess           = kernel32.NewProc("OpenProcess")
+	procCloseHandle           = kernel32.NewProc("CloseHandle")
 )
 
 const (
@@ -36,15 +49,21 @@ const (
 
 	internetOptionRefresh         = 37
 	internetOptionSettingsChanged = 39
+
+	processSetQuota        = 0x0100
+	processTerminate       = 0x0001
+	processQueryLimitedInf = 0x1000
+	jobObjectExtendedInfo  = 9
+	jobLimitKillOnClose    = 0x00002000
 )
 
 // ProxyState is a snapshot of the per-user WinINET proxy configuration.
 type ProxyState struct {
-	Enable   bool
-	Server   string
-	Override string
-	HasServer   bool
-	HasOverride bool
+	Enable      bool   `json:"enable"`
+	Server      string `json:"server"`
+	Override    string `json:"override"`
+	HasServer   bool   `json:"has_server"`
+	HasOverride bool   `json:"has_override"`
 }
 
 const inetSettingsKey = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
@@ -106,7 +125,7 @@ func deleteValue(key syscall.Handle, name string) error {
 		return err
 	}
 	r, _, _ := procRegDeleteValueW.Call(uintptr(key), uintptr(unsafe.Pointer(n)))
-	if r != 0 {
+	if r != 0 && r != 2 { // 2 = ERROR_FILE_NOT_FOUND
 		return fmt.Errorf("RegDeleteValueW %s: %d", name, r)
 	}
 	return nil
@@ -155,6 +174,12 @@ func ReadProxy() ProxyState {
 	return st
 }
 
+// ProxyPointsTo reports whether the current system proxy is enabled and points at host:port.
+func ProxyPointsTo(host string, port int) bool {
+	st := ReadProxy()
+	return st.Enable && strings.EqualFold(strings.TrimSpace(st.Server), fmt.Sprintf("%s:%d", host, port))
+}
+
 // ApplyProxy points the user's system proxy at host:port.
 func ApplyProxy(host string, port int, override string) error {
 	key, err := openInetKey(keySetValue | keyQueryValue)
@@ -177,30 +202,37 @@ func ApplyProxy(host string, port int, override string) error {
 	return nil
 }
 
-// RestoreProxy writes a previously captured ProxyState back.
+// RestoreProxy writes a previously captured ProxyState back and reports every failure.
 func RestoreProxy(st ProxyState) error {
 	key, err := openInetKey(keySetValue | keyQueryValue)
 	if err != nil {
 		return err
 	}
 	defer procRegCloseKey.Call(uintptr(key))
+	var errs []error
+	enable := []byte{0, 0, 0, 0}
 	if st.Enable {
-		_ = setValue(key, "ProxyEnable", regDWORD, []byte{1, 0, 0, 0})
-	} else {
-		_ = setValue(key, "ProxyEnable", regDWORD, []byte{0, 0, 0, 0})
+		enable = []byte{1, 0, 0, 0}
+	}
+	if err := setValue(key, "ProxyEnable", regDWORD, enable); err != nil {
+		errs = append(errs, err)
 	}
 	if st.HasServer && st.Server != "" {
-		_ = setValue(key, "ProxyServer", regSZ, utf16Bytes(st.Server))
-	} else {
-		_ = deleteValue(key, "ProxyServer")
+		if err := setValue(key, "ProxyServer", regSZ, utf16Bytes(st.Server)); err != nil {
+			errs = append(errs, err)
+		}
+	} else if err := deleteValue(key, "ProxyServer"); err != nil {
+		errs = append(errs, err)
 	}
 	if st.HasOverride && st.Override != "" {
-		_ = setValue(key, "ProxyOverride", regSZ, utf16Bytes(st.Override))
-	} else {
-		_ = deleteValue(key, "ProxyOverride")
+		if err := setValue(key, "ProxyOverride", regSZ, utf16Bytes(st.Override)); err != nil {
+			errs = append(errs, err)
+		}
+	} else if err := deleteValue(key, "ProxyOverride"); err != nil {
+		errs = append(errs, err)
 	}
 	notifyInet()
-	return nil
+	return errors.Join(errs...)
 }
 
 func notifyInet() {
@@ -211,7 +243,7 @@ func notifyInet() {
 // IsElevated reports whether the current process runs with administrator rights.
 func IsElevated() bool {
 	cmd := exec.Command("whoami", "/groups")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return false
@@ -238,4 +270,102 @@ func FreePort() (int, error) {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// RequestStop asks a process to close normally; the caller falls back to Kill after a timeout.
+func RequestStop(pid int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid))
+	HideWindow(cmd)
+	return cmd.Run()
+}
+
+type jobBasicLimit struct {
+	PerProcessUserTimeLimit int64
+	PerJobUserTimeLimit     int64
+	LimitFlags              uint32
+	MinimumWorkingSetSize   uintptr
+	MaximumWorkingSetSize   uintptr
+	ActiveProcessLimit      uint32
+	Affinity                uintptr
+	PriorityClass           uint32
+	SchedulingClass         uint32
+}
+
+type jobIOCounters struct {
+	ReadOperationCount  uint64
+	WriteOperationCount uint64
+	OtherOperationCount uint64
+	ReadTransferCount   uint64
+	WriteTransferCount  uint64
+	OtherTransferCount  uint64
+}
+
+type jobExtendedLimit struct {
+	BasicLimitInformation jobBasicLimit
+	IoInfo                jobIOCounters
+	ProcessMemoryLimit    uintptr
+	JobMemoryLimit        uintptr
+	PeakProcessMemoryUsed uintptr
+	PeakJobMemoryUsed     uintptr
+}
+
+// AssignToJob binds a child process to a Job Object that kills it when the
+// engine exits. The returned release function must be called after the child exits.
+func AssignToJob(pid int) (func(), error) {
+	job, _, err := procCreateJobObjectW.Call(0, 0)
+	if job == 0 {
+		return nil, fmt.Errorf("CreateJobObjectW: %v", err)
+	}
+	var info jobExtendedLimit
+	info.BasicLimitInformation.LimitFlags = jobLimitKillOnClose
+	ok, _, setErr := procSetInformationJobObj.Call(job, jobObjectExtendedInfo, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info))
+	if ok == 0 {
+		procCloseHandle.Call(job)
+		return nil, fmt.Errorf("SetInformationJobObject: %v", setErr)
+	}
+	handle, _, openErr := procOpenProcess.Call(processSetQuota|processTerminate|processQueryLimitedInf, 0, uintptr(uint32(pid)))
+	if handle == 0 {
+		procCloseHandle.Call(job)
+		return nil, fmt.Errorf("OpenProcess: %v", openErr)
+	}
+	assigned, _, assignErr := procAssignProcessToJobObj.Call(job, handle)
+	procCloseHandle.Call(handle)
+	if assigned == 0 {
+		procCloseHandle.Call(job)
+		return nil, fmt.Errorf("AssignProcessToJobObject: %v", assignErr)
+	}
+	return func() { procCloseHandle.Call(job) }, nil
+}
+
+// AcquireSingleInstance takes a named mutex derived from lockPath.
+func AcquireSingleInstance(lockPath string) (func(), bool, error) {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.ReplaceAll(lockPath, "/", `\`))))
+	name, err := syscall.UTF16PtrFromString(`Local\LumenEngine-` + hex.EncodeToString(sum[:16]))
+	if err != nil {
+		return nil, false, err
+	}
+	handle, _, lastErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(name)))
+	if handle == 0 {
+		return nil, false, fmt.Errorf("CreateMutexW: %v", lastErr)
+	}
+	if errors.Is(lastErr, syscall.ERROR_ALREADY_EXISTS) {
+		procCloseHandle.Call(handle)
+		return func() {}, false, nil
+	}
+	return func() { procCloseHandle.Call(handle) }, true, nil
+}
+
+// ProcessAlive reports whether a process with pid is still running.
+func ProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	handle, _, _ := procOpenProcess.Call(processQueryLimitedInf, 0, uintptr(uint32(pid)))
+	if handle == 0 {
+		return false
+	}
+	procCloseHandle.Call(handle)
+	return true
 }

@@ -65,15 +65,15 @@
         <div class="orb-wrap">
           <div class="orb-ring"></div>
           <div class="orb-ring ring2"></div>
-          <button class="orb" id="orbBtn" aria-label="Connect">
+          <button class="orb" id="orbBtn" type="button" aria-label="Connect" aria-pressed="false">
             <svg class="orb-icon" viewBox="0 0 24 24"><path d="M12 2v10M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
           </button>
         </div>
-        <div class="hero-state">
+        <div class="hero-state" aria-live="polite">
           <span class="dot" id="stateDot"></span>
           <span id="stateTitle" data-i18n="state.disconnected">Disconnected</span>
         </div>
-        <div class="hero-msg" id="stateMsg">Ready</div>
+        <div class="hero-msg" id="stateMsg" role="status" aria-live="polite">Ready</div>
         <div class="hero-meta">
           <div class="meta-item"><span class="meta-label" data-i18n="home.session">Session</span><span id="sessionTime">00:00:00</span></div>
           <div class="meta-item"><span class="meta-label" data-i18n="home.protocol">Protocol</span><span id="activeProto">—</span></div>
@@ -83,8 +83,8 @@
         <div class="proto-row" id="protoRow"></div>
 
         <div class="hero-actions">
-          <button class="btn ghost" id="scanBtn" data-i18n="home.rescan">Rescan endpoints</button>
-          <button class="btn ghost" id="rotateBtn" data-i18n="home.reconnect">Reconnect</button>
+          <button class="btn ghost" id="scanBtn" type="button" data-i18n="home.rescan">Rescan endpoints</button>
+          <button class="btn ghost" id="rotateBtn" type="button" data-i18n="home.reconnect">Reconnect</button>
         </div>
         <div class="scan-bar hidden" id="scanBar">
           <div class="scan-fill" id="scanFill"></div>
@@ -125,7 +125,7 @@
 
       <details class="card log-card">
         <summary data-i18n="logs.title">Engine log</summary>
-        <pre id="logBox"></pre>
+        <pre id="logBox" tabindex="0" aria-label="Engine log"></pre>
       </details>
     </section>
 
@@ -205,9 +205,11 @@
         <div class="form-actions">
           <button class="btn primary" id="saveSettings" data-i18n="settings.save">Save settings</button>
           <button class="btn ghost" id="registerBtn" data-i18n="settings.register">Register new WARP device</button>
-          <span class="saved-note" id="savedNote"></span>
+          <span class="saved-note" id="savedNote" role="status" aria-live="polite"></span>
         </div>
       </div>
+
+      <div class="pending-note" id="pendingNote" role="status" aria-live="polite"></div>
 
       <div class="card form-card">
         <div class="card-title" data-i18n="settings.cores">Sidecar cores</div>

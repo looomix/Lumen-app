@@ -129,9 +129,18 @@ object NetworkProbe {
         Regex("[0-9a-fA-F:.]{7,}").find(cn ?: "")?.value ?: "unknown"
     }
 
+    @Volatile private var releaseCache: Pair<String, Long>? = null
+    private const val RELEASE_CACHE_MS = 6 * 60 * 60 * 1000L
+
     suspend fun latestReleaseTag(repo: String): String? = withContext(Dispatchers.IO) {
-        val raw = fetchText("https://api.github.com/repos/$repo/releases/latest", 6_000, 8_192) ?: return@withContext null
-        Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.getOrNull(1)
+        val now = System.currentTimeMillis()
+        releaseCache?.let { (tag, at) ->
+            if (now - at in 0..RELEASE_CACHE_MS) return@withContext tag
+        }
+        val raw = fetchText("https://api.github.com/repos/$repo/releases/latest", 6_000, 65_536) ?: return@withContext null
+        val tag = GitHubRelease.parseLatestTag(raw) ?: return@withContext null
+        releaseCache = tag to now
+        tag
     }
 
 

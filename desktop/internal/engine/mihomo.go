@@ -70,7 +70,7 @@ func pemOrRawBase64(key string) (string, error) {
 }
 
 // renderMihomoConfig builds a complete config.yaml for one protocol/endpoint.
-func renderMihomoConfig(proto, endpoint string, acct *account, st Settings) (string, error) {
+func renderMihomoConfig(proto, endpoint string, acct *account, st Settings, controllerSecret string) (string, error) {
 	host, portStr, err := net.SplitHostPort(endpoint)
 	if err != nil {
 		defaultPort := 2408
@@ -91,7 +91,10 @@ func renderMihomoConfig(proto, endpoint string, acct *account, st Settings) (str
 	b.WriteString("mode: rule\nlog-level: info\n")
 	fmt.Fprintf(&b, "ipv6: %t\n", v6)
 	fmt.Fprintf(&b, "external-controller: 127.0.0.1:%d\n", st.APIPort)
-	b.WriteString("dns:\n  enable: true\n")
+	if controllerSecret != "" {
+		fmt.Fprintf(&b, "secret: %q\n", controllerSecret)
+	}
+	b.WriteString("dns:\n  enable: true\n  respect-rules: true\n")
 	fmt.Fprintf(&b, "  ipv6: %t\n", v6)
 	b.WriteString("  nameserver:\n")
 	fmt.Fprintf(&b, "    - %s\n", st.DNS)
@@ -183,10 +186,12 @@ func renderMihomoConfig(proto, endpoint string, acct *account, st Settings) (str
 }
 
 type mihomoProc struct {
-	cmd    *exec.Cmd
-	exited chan struct{}
-	mu     sync.Mutex
-	err    error
+	cmd        *exec.Cmd
+	exited     chan struct{}
+	cfgPath    string
+	releaseJob func()
+	mu         sync.Mutex
+	err        error
 }
 
 func (p *mihomoProc) ExitErr() error {
@@ -205,7 +210,16 @@ func (p *mihomoProc) Alive() bool {
 }
 
 func (e *Engine) mihomoBase() string {
-	return fmt.Sprintf("http://127.0.0.1:%d", e.settings.APIPort)
+	e.mu.Lock()
+	port := e.settings.APIPort
+	e.mu.Unlock()
+	return fmt.Sprintf("http://127.0.0.1:%d", port)
+}
+
+func (e *Engine) setMihomoRequestHeaders(req *http.Request) {
+	if e.controllerSecret != "" {
+		req.Header.Set("Authorization", "Bearer "+e.controllerSecret)
+	}
 }
 
 // startMihomo writes the config and launches the routing core.
@@ -219,7 +233,7 @@ func (e *Engine) startMihomo(cfg string) error {
 		return err
 	}
 	cfgPath := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+	if err := writeFileAtomic(cfgPath, []byte(cfg), 0o600); err != nil {
 		return fmt.Errorf("write mihomo config: %w", err)
 	}
 	cmd := exec.Command(e.mihomoPath(), "-d", dir, "-f", cfgPath)
@@ -227,17 +241,27 @@ func (e *Engine) startMihomo(cfg string) error {
 	winsys.HideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = os.Remove(cfgPath)
 		return err
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
+		_ = os.Remove(cfgPath)
 		return err
 	}
 	if err := cmd.Start(); err != nil {
+		_ = os.Remove(cfgPath)
 		return fmt.Errorf("start mihomo: %w", err)
 	}
-	proc := &mihomoProc{cmd: cmd, exited: make(chan struct{})}
+	proc := &mihomoProc{cmd: cmd, exited: make(chan struct{}), cfgPath: cfgPath}
+	if release, err := winsys.AssignToJob(cmd.Process.Pid); err == nil {
+		proc.releaseJob = release
+	} else {
+		e.logs.Warnf("mihomo job object unavailable: %v", err)
+	}
+	e.procMu.Lock()
 	e.proc = proc
+	e.procMu.Unlock()
 	pump := func(r io.Reader) {
 		sc := bufio.NewScanner(r)
 		sc.Buffer(make([]byte, 0, 32*1024), 512*1024)
@@ -264,6 +288,13 @@ func (e *Engine) startMihomo(cfg string) error {
 		proc.err = werr
 		proc.mu.Unlock()
 		close(proc.exited)
+		if proc.releaseJob != nil {
+			proc.releaseJob()
+			proc.releaseJob = nil
+		}
+		if proc.cfgPath != "" {
+			_ = os.Remove(proc.cfgPath)
+		}
 		e.onMihomoExit(proc)
 	}()
 	return nil
@@ -274,11 +305,21 @@ func (e *Engine) stopMihomo() {
 	proc := e.proc
 	e.proc = nil
 	e.procMu.Unlock()
-	if proc != nil && proc.cmd != nil && proc.cmd.Process != nil {
+	if proc == nil || proc.cmd == nil || proc.cmd.Process == nil {
+		return
+	}
+	if proc.Alive() {
+		pid := proc.cmd.Process.Pid
+		_ = winsys.RequestStop(pid)
+		select {
+		case <-proc.exited:
+			return
+		case <-time.After(2 * time.Second):
+		}
 		_ = proc.cmd.Process.Kill()
 		select {
 		case <-proc.exited:
-		case <-time.After(3 * time.Second):
+		case <-time.After(2 * time.Second):
 		}
 	}
 }
@@ -296,22 +337,35 @@ func (e *Engine) waitMihomoReady(ctx context.Context, timeout time.Duration) err
 		if proc != nil && !proc.Alive() {
 			return errors.New("mihomo exited during startup")
 		}
-		resp, err := client.Get(e.mihomoBase() + "/version")
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.mihomoBase()+"/version", nil)
 		if err == nil {
-			io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return nil
+			e.setMihomoRequestHeaders(req)
+			resp, reqErr := client.Do(req)
+			if reqErr == nil {
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return nil
+				}
 			}
 		}
-		time.Sleep(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
 	return errors.New("timed out waiting for the routing core")
 }
 
 func (e *Engine) mihomoGet(path string) ([]byte, error) {
 	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get(e.mihomoBase() + path)
+	req, err := http.NewRequest(http.MethodGet, e.mihomoBase()+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	e.setMihomoRequestHeaders(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -348,6 +402,7 @@ func (e *Engine) mihomoDelay(ctx context.Context, name string, timeoutMS int) (i
 	if err != nil {
 		return 0, err
 	}
+	e.setMihomoRequestHeaders(req)
 	client := &http.Client{Timeout: time.Duration(timeoutMS+3000) * time.Millisecond}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -389,6 +444,7 @@ func (e *Engine) mihomoSelectGroup(name string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	e.setMihomoRequestHeaders(req)
 	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
 	if err != nil {
 		return err
@@ -404,6 +460,12 @@ func (e *Engine) mihomoSelectGroup(name string) error {
 // fetchTrace requests Cloudflare's trace endpoint through the local proxy to
 // discover the public exit IP and the edge colo serving this session.
 func fetchTrace(mixedPort int, timeout time.Duration) (ExitInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return fetchTraceCtx(ctx, mixedPort, timeout)
+}
+
+func fetchTraceCtx(ctx context.Context, mixedPort int, timeout time.Duration) (ExitInfo, error) {
 	proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", mixedPort))
 	client := &http.Client{
 		Timeout: timeout,
@@ -413,7 +475,11 @@ func fetchTrace(mixedPort int, timeout time.Duration) (ExitInfo, error) {
 			TLSHandshakeTimeout: 8 * time.Second,
 		},
 	}
-	resp, err := client.Get("https://cloudflare.com/cdn-cgi/trace")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://cloudflare.com/cdn-cgi/trace", nil)
+	if err != nil {
+		return ExitInfo{}, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return ExitInfo{}, err
 	}

@@ -2,14 +2,11 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const params = new URLSearchParams(location.search);
-  let TOKEN = params.get("token") || sessionStorage.getItem("lumen.token") || "";
-  if (TOKEN) sessionStorage.setItem("lumen.token", TOKEN);
-  if (params.has("token")) history.replaceState(null, "", location.pathname);
 
   const LANGS = window.LUMEN_LANGS || [{ code: "en", label: "English" }];
   const I18N = window.LUMEN_I18N || { en: {} };
   const SKINS = [
+    { id: "system", key: "skin.system" },
     { id: "dark", key: "skin.dark" }, { id: "light", key: "skin.light" },
     { id: "midnight", key: "skin.midnight" }, { id: "ocean", key: "skin.ocean" },
     { id: "aurora", key: "skin.aurora" }, { id: "sunset", key: "skin.sunset" },
@@ -30,7 +27,14 @@
   let lastScanRunning = false;
   let sparkData = [];
   let online = true;
+  let authError = false;
   let updateInfo = null;
+  let busy = false;
+  let logLines = [];
+  let logCursor = 0;
+  let logOpen = false;
+  let pollTimer = null;
+  const skinMatcher = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
   function guessLang() {
     const nav = (navigator.language || "en").trim();
@@ -59,8 +63,8 @@
   }
 
   async function api(path, opts) {
-    const o = Object.assign({ method: "GET", headers: {} }, opts || {});
-    o.headers["X-Lumen-Token"] = TOKEN;
+    const o = Object.assign({ method: "GET", headers: {}, credentials: "same-origin" }, opts || {});
+    o.headers = Object.assign({}, o.headers);
     if (o.body && typeof o.body !== "string") {
       o.body = JSON.stringify(o.body);
       o.headers["Content-Type"] = "application/json";
@@ -70,10 +74,26 @@
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch (_) { data = null; }
     if (!resp.ok) {
-      const msg = (data && data.error) || ("HTTP " + resp.status);
+      if (resp.status === 401) authError = true;
+      const msg = resp.status === 401 ? t("error.session") : ((data && data.error) || ("HTTP " + resp.status));
       throw new Error(msg);
     }
     return data;
+  }
+
+  async function bootstrapSession() {
+    const hash = location.hash || "";
+    if (!hash.startsWith("#bootstrap=")) return;
+    const code = decodeURIComponent(hash.slice("#bootstrap=".length));
+    history.replaceState(null, "", location.pathname + location.search);
+    const resp = await fetch("/api/session", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bootstrap: code })
+    });
+    if (!resp.ok) throw new Error(t("error.session"));
+    authError = false;
   }
 
   /* ---------- Formatting ---------- */
@@ -104,11 +124,21 @@
     if (!p) return "—";
     return t(PROTO_KEYS[p] || p);
   }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
 
   /* ---------- i18n & skins ---------- */
+  function resolvedSkin() {
+    if (skin !== "system") return skin;
+    return skinMatcher && skinMatcher.matches ? "dark" : "light";
+  }
+
   function applySkin() {
-    document.documentElement.setAttribute("data-theme", skin);
-    $("skinSelect").value = skin;
+    document.documentElement.setAttribute("data-theme", resolvedSkin());
+    document.documentElement.setAttribute("data-skin", skin);
+    const sel = $("skinSelect");
+    if (sel) sel.value = skin;
   }
 
   function populateSelects() {
@@ -131,14 +161,14 @@
       ss.appendChild(o);
     }
     ss.value = skin;
+    applySkin();
   }
 
   function applyI18n() {
     document.documentElement.lang = lang;
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const key = el.getAttribute("data-i18n");
-      if (el.tagName === "OPTION") el.textContent = t(key);
-      else el.textContent = t(key);
+      el.textContent = t(key);
     });
     populateSelects();
     buildProtoRow();
@@ -147,6 +177,7 @@
     $("pageTitle").textContent = t("nav." + page);
     if (endpoints) renderEndpoints();
     if (updateInfo) renderUpdateNote();
+    render();
   }
 
   /* ---------- Navigation ---------- */
@@ -166,8 +197,10 @@
     const current = status ? status.protocol : "auto";
     for (const p of PROTO_LIST) {
       const b = document.createElement("button");
+      b.type = "button";
       b.className = "proto-pill" + (p === current ? " active" : "");
       b.textContent = protoLabel(p);
+      b.disabled = busy;
       b.addEventListener("click", () => setProtocol(p));
       row.appendChild(b);
     }
@@ -191,6 +224,7 @@
     tabs.innerHTML = "";
     for (const p of PROTO_LIST) {
       const b = document.createElement("button");
+      b.type = "button";
       b.className = "tab" + (p === serverProto ? " active" : "");
       b.textContent = protoLabel(p);
       b.addEventListener("click", () => { serverProto = p; buildServerTabs(); loadEndpoints(p); });
@@ -216,8 +250,18 @@
     }
   }
 
+  function setBusy(value) {
+    busy = !!value;
+    const controls = ["orbBtn", "rotateBtn", "saveSettings", "scanBtn", "serverScanBtn", "registerBtn", "setProtocol", "setMode", "setDns", "setMtu", "setPort", "setSample", "setIpv6", "setAuto"];
+    for (const id of controls) {
+      const el = $(id);
+      if (el) el.disabled = busy;
+    }
+    document.querySelectorAll(".proto-pill, .tab").forEach((b) => { b.disabled = busy; });
+  }
+
   async function saveSettings() {
-    if (!status) return;
+    if (!status || busy) return;
     const next = Object.assign({}, status.settings, {
       protocol: $("setProtocol").value,
       mode: $("setMode").value,
@@ -229,26 +273,50 @@
       auto_connect: $("setAuto").checked
     });
     try {
-      await api("/api/settings", { method: "PUT", body: next });
+      const res = await api("/api/settings", { method: "PUT", body: next });
       settingsDirty = false;
-      $("savedNote").textContent = t("settings.saved");
-      setTimeout(() => { $("savedNote").textContent = ""; }, 2200);
+      if (res && res.restart_required) {
+        $("savedNote").textContent = t("settings.restartRequired", { fields: (res.pending_fields || []).join(", ") });
+      } else {
+        $("savedNote").textContent = t("settings.saved");
+      }
+      setTimeout(() => { $("savedNote").textContent = ""; }, 5000);
       await refresh();
     } catch (e) { $("savedNote").textContent = e.message; }
   }
 
+  async function waitForState(predicate, timeoutMs) {
+    const deadline = Date.now() + (timeoutMs || 12000);
+    let lastError = null;
+    while (Date.now() < deadline) {
+      try {
+        const s = await api("/api/status");
+        status = s;
+        online = true;
+        render();
+        if (predicate(s)) return s;
+      } catch (e) {
+        lastError = e;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw lastError || new Error(t("error.stateTimeout"));
+  }
+
   async function setProtocol(p) {
-    if (!status) return;
-    const next = Object.assign({}, status.settings, { protocol: p });
+    if (!status || busy) return;
+    setBusy(true);
     try {
+      const next = Object.assign({}, status.settings, { protocol: p });
       await api("/api/settings", { method: "PUT", body: next });
       if (status.state === "connected") {
         await api("/api/disconnect", { method: "POST", body: {} });
-        await new Promise((r) => setTimeout(r, 1200));
+        await waitForState((s) => s.state === "disconnected", 12000);
         await api("/api/connect", { method: "POST", body: { protocol: p } });
       }
       await refresh();
     } catch (e) { flashMsg(e.message); }
+    finally { setBusy(false); await refresh(); }
   }
 
   function flashMsg(msg) {
@@ -257,31 +325,59 @@
 
   /* ---------- Actions ---------- */
   async function toggleConnection() {
-    if (!status) return;
+    if (!status || busy) return;
     try {
-      if (status.state === "connected") await api("/api/disconnect", { method: "POST", body: {} });
-      else if (status.state !== "connecting") await api("/api/connect", { method: "POST", body: { protocol: status.settings.protocol } });
-      setTimeout(refresh, 200);
+      if (status.state === "connected") {
+        await api("/api/disconnect", { method: "POST", body: {} });
+      } else if (status.state !== "connecting") {
+        await api("/api/connect", { method: "POST", body: { protocol: status.settings.protocol } });
+      }
+      await refresh();
     } catch (e) { flashMsg(e.message); }
   }
 
   async function reconnect() {
-    if (!status) return;
+    if (!status || busy) return;
+    setBusy(true);
     try {
       if (status.state === "connected") {
         await api("/api/disconnect", { method: "POST", body: {} });
-        await new Promise((r) => setTimeout(r, 1200));
+        await waitForState((s) => s.state === "disconnected", 12000);
       }
       await api("/api/connect", { method: "POST", body: { protocol: status.settings.protocol } });
-      setTimeout(refresh, 200);
+      await refresh();
     } catch (e) { flashMsg(e.message); }
+    finally { setBusy(false); await refresh(); }
   }
 
   async function startScan(proto) {
+    if (busy) return;
     try {
       await api("/api/scan", { method: "POST", body: { protocol: proto, force: true } });
-      setTimeout(refresh, 300);
+      await refresh();
     } catch (e) { flashMsg(e.message); }
+  }
+
+  async function refreshLogs() {
+    if (!logOpen) return;
+    try {
+      const res = await api("/api/logs?since=" + encodeURIComponent(logCursor) + "&n=200");
+      const incoming = (res && res.logs) || [];
+      if (logCursor === 0) logLines = incoming;
+      else if (incoming.length) logLines = logLines.concat(incoming).slice(-500);
+      logCursor = (res && res.cursor) || logCursor;
+      renderLogs();
+    } catch (_) {}
+  }
+
+  function renderLogs() {
+    const sig = logLines.length + "|" + (logLines.length ? logLines[logLines.length - 1].id + ":" + logLines[logLines.length - 1].msg : "");
+    if (sig === lastLogSig) return;
+    lastLogSig = sig;
+    const box = $("logBox");
+    const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+    box.textContent = logLines.map((l) => "[" + l.time + "] " + l.level.padEnd(5) + " " + l.msg).join("\n");
+    if (stick) box.scrollTop = box.scrollHeight;
   }
 
   async function loadEndpoints(proto) {
@@ -331,13 +427,15 @@
     }
   }
 
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  }
-
   /* ---------- Rendering ---------- */
   function render() {
-    if (!status) return;
+    if (!status) {
+      if (authError) {
+        $("stateTitle").textContent = t("state.error");
+        $("stateMsg").textContent = t("error.session");
+      }
+      return;
+    }
     const s = status;
     $("sideVersion").textContent = s.version;
     $("aboutVersion").textContent = s.version;
@@ -354,11 +452,18 @@
     const wrap = document.querySelector(".orb-wrap");
     wrap.classList.toggle("connected", s.state === "connected");
     wrap.classList.toggle("busy", s.state === "connecting" || (s.scan && s.scan.running));
-    $("orbBtn").title = s.state === "connected" ? t("state.connected") : t("state.disconnected");
+    const orb = $("orbBtn");
+    const orbLabel = s.state === "connected" ? t("a11y.disconnect") : (s.state === "connecting" ? t("a11y.connecting") : t("a11y.connect"));
+    orb.setAttribute("aria-label", orbLabel);
+    orb.setAttribute("aria-busy", s.state === "connecting" ? "true" : "false");
+    orb.setAttribute("aria-pressed", s.state === "connected" ? "true" : "false");
+    orb.title = orbLabel;
+    orb.disabled = busy || s.state === "connecting" && (s.scan && s.scan.running);
 
+    const effectiveMode = s.state === "connected" && s.active_mode ? s.active_mode : s.mode;
     $("sessionTime").textContent = fmtDur(s.session_seconds);
     $("activeProto").textContent = protoLabel(s.active_protocol);
-    $("modeBadge").textContent = s.mode === "tun" ? t("mode.shortTun") : t("mode.shortProxy");
+    $("modeBadge").textContent = effectiveMode === "tun" ? t("mode.shortTun") : t("mode.shortProxy");
 
     $("statExit").textContent = s.exit && s.exit.ip ? s.exit.ip : "—";
     $("statExitSub").textContent = s.exit && s.exit.ip ? [s.exit.country, s.exit.colo].filter(Boolean).join(" · ") : "—";
@@ -370,17 +475,15 @@
     $("statUp").textContent = "↑ " + fmtRate(s.up_bps);
     $("trafficTotals").textContent = "↓ " + fmtBytes(s.down_bytes) + " · ↑ " + fmtBytes(s.up_bytes);
 
-    // sparkline samples
     sparkData.push(s.down_bps || 0);
     if (sparkData.length > 60) sparkData.shift();
     drawSpark();
 
-    // protocol pills
     document.querySelectorAll(".proto-pill").forEach((b, i) => {
       b.classList.toggle("active", PROTO_LIST[i] === s.protocol);
+      b.disabled = busy || s.state === "connecting";
     });
 
-    // scan progress
     const scan = s.scan || {};
     if (scan.running) {
       $("scanBar").classList.remove("hidden");
@@ -388,29 +491,13 @@
       $("scanFill").style.width = pct + "%";
       $("scanText").textContent = t("scan.running", { proto: protoLabel(scan.proto), phase: scan.phase || "", done: scan.done || 0, total: scan.total || 0 });
     } else {
-      if (lastScanRunning) {
-        $("scanBar").classList.add("hidden");
-        if (page === "servers") loadEndpoints(serverProto);
-      }
+      if (lastScanRunning && page === "servers") loadEndpoints(serverProto);
       $("scanBar").classList.add("hidden");
     }
     lastScanRunning = !!scan.running;
 
-    // logs
-    const logs = s.logs || [];
-    const sig = logs.length + "|" + (logs.length ? logs[logs.length - 1].time + logs[logs.length - 1].msg : "");
-    if (sig !== lastLogSig) {
-      lastLogSig = sig;
-      const box = $("logBox");
-      const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
-      box.textContent = logs.map((l) => "[" + l.time + "] " + l.level.padEnd(5) + " " + l.msg).join("\n");
-      if (stick) box.scrollTop = box.scrollHeight;
-    }
-
-    // settings form (if user is not editing)
     syncSettingsForm(false);
 
-    // cores
     $("coreWarpscout").textContent = s.cores && s.cores.warpscout ? t("settings.ready") : t("settings.missing");
     $("coreWarpscout").style.color = s.cores && s.cores.warpscout ? "var(--success)" : "var(--danger)";
     $("coreMihomo").textContent = s.cores && s.cores.mihomo ? (s.cores.mihomo_version || t("settings.ready")) : t("settings.missing");
@@ -418,7 +505,18 @@
     $("coreAccount").textContent = s.account_ready ? (s.masque_ready ? t("settings.registered") : t("settings.registered") + " · MASQUE —") : t("settings.notRegistered");
     $("coreElevated").textContent = s.elevated ? t("settings.adminYes") : t("settings.adminNo");
 
-    // about links
+    const locked = busy || s.state === "connecting" || s.registering;
+    ["setProtocol", "setMode", "setDns", "setMtu", "setPort", "setSample", "setIpv6", "setAuto", "saveSettings", "registerBtn"].forEach((id) => {
+      const el = $(id);
+      if (el) el.disabled = locked;
+    });
+    $("registerBtn").textContent = s.registering ? t("register.running") : t("settings.register");
+    $("scanBtn").disabled = locked || scan.running;
+    $("serverScanBtn").disabled = locked || scan.running;
+    $("rotateBtn").disabled = locked;
+    const pending = s.pending_restart && s.pending_fields && s.pending_fields.length;
+    $("pendingNote").textContent = pending ? t("settings.restartRequired", { fields: s.pending_fields.join(", ") }) : "";
+
     if (s.releases_url) $("releasesLink").href = s.releases_url;
     if (s.contact_mail) $("mailLink").href = "mailto:" + s.contact_mail;
   }
@@ -441,28 +539,53 @@
     try {
       const s = await api("/api/status");
       status = s;
-      if (!online) online = true;
+      online = true;
+      authError = false;
       render();
     } catch (e) {
       online = false;
       $("engineDot").className = "dot err";
-      $("engineText").textContent = t("engine.offline");
+      $("engineText").textContent = authError ? t("error.session") : t("engine.offline");
+      if (authError) render();
     }
   }
 
+  function schedulePoll() {
+    if (pollTimer) clearTimeout(pollTimer);
+    const delay = document.visibilityState === "visible" ? 1500 : 8000;
+    pollTimer = setTimeout(async () => {
+      await refresh();
+      if (document.visibilityState === "visible" && logOpen) await refreshLogs();
+      schedulePoll();
+    }, delay);
+  }
+
   /* ---------- Update check ---------- */
+  function parseVersion(v) {
+    const raw = String(v || "0").replace(/^v/, "");
+    const [core, pre] = raw.split("-", 2);
+    const nums = core.split(".").map((x) => parseInt(x, 10) || 0);
+    return { nums, pre: pre || "" };
+  }
+  function compareVersions(a, b) {
+    const va = parseVersion(a), vb = parseVersion(b);
+    for (let i = 0; i < Math.max(va.nums.length, vb.nums.length); i++) {
+      const d = (va.nums[i] || 0) - (vb.nums[i] || 0);
+      if (d !== 0) return d > 0 ? 1 : -1;
+    }
+    if (!va.pre && vb.pre) return 1;
+    if (va.pre && !vb.pre) return -1;
+    return va.pre === vb.pre ? 0 : (va.pre > vb.pre ? 1 : -1);
+  }
+
   function renderUpdateNote() {
     if (!updateInfo) return;
-    const vi = (v) => String(v || "0").replace(/^v/, "").split(".").map((x) => parseInt(x, 10) || 0);
-    const a = vi(updateInfo.latest), b = vi(updateInfo.current);
-    let newer = false;
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      if ((a[i] || 0) > (b[i] || 0)) { newer = true; break; }
-      if ((a[i] || 0) < (b[i] || 0)) break;
-    }
     if (updateInfo.error) $("updateNote").textContent = t("update.failed");
-    else if (updateInfo.latest && newer) $("updateNote").textContent = t("update.available", { v: updateInfo.latest });
-    else $("updateNote").textContent = t("update.latest", { v: updateInfo.current });
+    else if (updateInfo.latest && compareVersions(updateInfo.latest, updateInfo.current) > 0) {
+      $("updateNote").textContent = t("update.available", { v: updateInfo.latest });
+    } else {
+      $("updateNote").textContent = t("update.latest", { v: updateInfo.current });
+    }
   }
 
   async function checkUpdate() {
@@ -478,8 +601,16 @@
   /* ---------- Event wiring ---------- */
   function wire() {
     document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
-    $("skinSelect").addEventListener("change", (e) => { skin = e.target.value; localStorage.setItem("lumen.skin", skin); applySkin(); });
-    $("langSelect").addEventListener("change", (e) => { lang = e.target.value; localStorage.setItem("lumen.lang", lang); applyI18n(); render(); });
+    $("skinSelect").addEventListener("change", (e) => {
+      skin = e.target.value;
+      localStorage.setItem("lumen.skin", skin);
+      applySkin();
+    });
+    $("langSelect").addEventListener("change", (e) => {
+      lang = e.target.value;
+      localStorage.setItem("lumen.lang", lang);
+      applyI18n();
+    });
 
     $("orbBtn").addEventListener("click", toggleConnection);
     $("rotateBtn").addEventListener("click", reconnect);
@@ -494,8 +625,8 @@
     $("registerBtn").addEventListener("click", async () => {
       try {
         await api("/api/register", { method: "POST", body: {} });
-        $("savedNote").textContent = "…";
-        setTimeout(() => { $("savedNote").textContent = ""; }, 2500);
+        $("savedNote").textContent = t("register.running");
+        await refresh();
       } catch (e) { $("savedNote").textContent = e.message; }
     });
     $("updateBtn").addEventListener("click", checkUpdate);
@@ -504,14 +635,30 @@
       try { await api("/api/quit", { method: "POST", body: {} }); } catch (_) {}
       setTimeout(() => { window.close(); }, 600);
     });
+    const logCard = document.querySelector("details.log-card");
+    if (logCard) {
+      logCard.addEventListener("toggle", () => {
+        logOpen = logCard.open;
+        if (logOpen) refreshLogs();
+      });
+    }
+    if (skinMatcher && skinMatcher.addEventListener) {
+      skinMatcher.addEventListener("change", () => { if (skin === "system") applySkin(); });
+    }
+    document.addEventListener("visibilitychange", schedulePoll);
   }
 
   async function init() {
     applySkin();
     applyI18n();
     wire();
+    try {
+      await bootstrapSession();
+    } catch (_) {
+      authError = true;
+    }
     await refresh();
-    setInterval(refresh, 1000);
+    schedulePoll();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

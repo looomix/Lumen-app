@@ -35,10 +35,16 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -112,13 +118,25 @@ fun StatusOrb(
     onClick: () -> Unit
 ) {
     val c = LocalLumenColors.current
+    val context = LocalContext.current
+    val reduceMotion = remember {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) == 0f
+        }.getOrDefault(false)
+    }
     val infinite = rememberInfiniteTransition(label = "orb")
-    val pulse by infinite.animateFloat(
+    val animatedPulse by infinite.animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(2600), RepeatMode.Restart),
         label = "pulse"
     )
+    val pulse = if (reduceMotion) 0f else animatedPulse
     val size = 214.dp
+    val actionLabel = if (connected || busy) tr("Disconnect") else tr("Connect")
 
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.size(size)) {
@@ -152,7 +170,11 @@ fun StatusOrb(
                         )
                     )
                 )
-                .clickable { onClick() },
+                .semantics {
+                    contentDescription = actionLabel
+                    role = Role.Button
+                }
+                .clickable(role = Role.Button) { onClick() },
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -164,7 +186,7 @@ fun StatusOrb(
             ) {
                 Icon(
                     Icons.Filled.PowerSettingsNew,
-                    contentDescription = tr("Connection toggle"),
+                    contentDescription = null,
                     tint = if (connected) c.success else c.primary,
                     modifier = Modifier.size(44.dp)
                 )

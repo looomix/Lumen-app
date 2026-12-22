@@ -3,7 +3,7 @@ package engine
 import "time"
 
 // Version is the desktop engine / UI version.
-const Version = "1.6.0"
+const Version = "1.6.1"
 
 // App metadata shown inside the UI (never referenced from README.md).
 const (
@@ -13,12 +13,12 @@ const (
 
 // Protocol identifiers shared with the warpscout scan engine.
 const (
-	ProtoAuto      = "auto"
-	ProtoMASQUEH3  = "masque"
-	ProtoMASQUEH2  = "masque-h2"
-	ProtoWG        = "wg"
-	ProtoAWG       = "awg"
-	ProtoDirect    = "direct"
+	ProtoAuto       = "auto"
+	ProtoMASQUEH3   = "masque"
+	ProtoMASQUEH2   = "masque-h2"
+	ProtoWG         = "wg"
+	ProtoAWG        = "awg"
+	ProtoDirect     = "direct"
 	ModeSystemProxy = "system-proxy"
 	ModeTUN         = "tun"
 )
@@ -32,6 +32,7 @@ var autoChain = []string{ProtoMASQUEH3, ProtoMASQUEH2, ProtoWG, ProtoAWG}
 
 // Settings is the persisted user configuration (config.json).
 type Settings struct {
+	SchemaVersion   int    `json:"schema_version"`
 	Protocol        string `json:"protocol"`
 	Mode            string `json:"mode"`
 	DNS             string `json:"dns"`
@@ -45,6 +46,7 @@ type Settings struct {
 
 func defaultSettings() Settings {
 	return Settings{
+		SchemaVersion:   1,
 		Protocol:        ProtoAuto,
 		Mode:            ModeSystemProxy,
 		DNS:             "1.1.1.1",
@@ -58,6 +60,7 @@ func defaultSettings() Settings {
 }
 
 func (s *Settings) normalize() {
+	s.SchemaVersion = 1
 	okProto := false
 	for _, p := range Protocols {
 		if s.Protocol == p {
@@ -165,6 +168,7 @@ type ExitInfo struct {
 
 // LogLine is one engine log record.
 type LogLine struct {
+	ID    int64  `json:"id"`
 	Time  string `json:"time"`
 	Level string `json:"level"`
 	Msg   string `json:"msg"`
@@ -179,38 +183,42 @@ type CoreInfo struct {
 
 // Status is the full snapshot served by GET /api/status.
 type Status struct {
-	Version          string       `json:"version"`
-	State            string       `json:"state"`
-	Message          string       `json:"message"`
-	Protocol         string       `json:"protocol"`
-	ActiveProtocol   string       `json:"active_protocol"`
-	Endpoint         string       `json:"endpoint"`
-	Node             string       `json:"node"`
-	NodeCity         string       `json:"node_city"`
-	NodeCountry      string       `json:"node_country"`
-	Exit             ExitInfo     `json:"exit"`
-	LatencyMS        float64      `json:"latency_ms"`
-	LossPct          float64      `json:"loss_pct"`
-	SessionSeconds   int64        `json:"session_seconds"`
-	UpBytes          int64        `json:"up_bytes"`
-	DownBytes        int64        `json:"down_bytes"`
-	UpBPS            float64      `json:"up_bps"`
-	DownBPS          float64      `json:"down_bps"`
-	Mode             string       `json:"mode"`
-	SystemProxy      bool         `json:"system_proxy"`
-	Elevated         bool         `json:"elevated"`
-	AccountReady     bool         `json:"account_ready"`
-	MasqueReady      bool         `json:"masque_ready"`
-	Settings         Settings     `json:"settings"`
-	Scan             ScanProgress `json:"scan"`
-	ScanProtocols    map[string]ScanSummary `json:"scan_summary"`
-	Logs             []LogLine    `json:"logs"`
-	Cores            CoreInfo     `json:"cores"`
-	ReleasesURL      string       `json:"releases_url"`
-	ContactMail      string       `json:"contact_mail"`
-	ConnectedAt      string       `json:"connected_at"`
-	LastScan         map[string]time.Time `json:"last_scan"`
-	ProtocolOrder    []string     `json:"protocols"`
+	Version        string                 `json:"version"`
+	State          string                 `json:"state"`
+	Message        string                 `json:"message"`
+	Protocol       string                 `json:"protocol"`
+	ActiveProtocol string                 `json:"active_protocol"`
+	Endpoint       string                 `json:"endpoint"`
+	Node           string                 `json:"node"`
+	NodeCity       string                 `json:"node_city"`
+	NodeCountry    string                 `json:"node_country"`
+	Exit           ExitInfo               `json:"exit"`
+	LatencyMS      float64                `json:"latency_ms"`
+	LossPct        float64                `json:"loss_pct"`
+	SessionSeconds int64                  `json:"session_seconds"`
+	UpBytes        int64                  `json:"up_bytes"`
+	DownBytes      int64                  `json:"down_bytes"`
+	UpBPS          float64                `json:"up_bps"`
+	DownBPS        float64                `json:"down_bps"`
+	Mode           string                 `json:"mode"`
+	ActiveMode     string                 `json:"active_mode"`
+	PendingRestart bool                   `json:"pending_restart"`
+	PendingFields  []string               `json:"pending_fields"`
+	Registering    bool                   `json:"registering"`
+	SystemProxy    bool                   `json:"system_proxy"`
+	Elevated       bool                   `json:"elevated"`
+	AccountReady   bool                   `json:"account_ready"`
+	MasqueReady    bool                   `json:"masque_ready"`
+	Settings       Settings               `json:"settings"`
+	Scan           ScanProgress           `json:"scan"`
+	ScanProtocols  map[string]ScanSummary `json:"scan_summary"`
+	Logs           []LogLine              `json:"logs,omitempty"`
+	Cores          CoreInfo               `json:"cores"`
+	ReleasesURL    string                 `json:"releases_url"`
+	ContactMail    string                 `json:"contact_mail"`
+	ConnectedAt    string                 `json:"connected_at"`
+	LastScan       map[string]time.Time   `json:"last_scan"`
+	ProtocolOrder  []string               `json:"protocols"`
 }
 
 // ScanSummary is a compact per-protocol cache indicator for the UI.

@@ -4,18 +4,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -26,12 +25,13 @@ import (
 )
 
 type engineInfo struct {
-	Port      int    `json:"port"`
-	Token     string `json:"token"`
-	PID       int    `json:"pid"`
-	Version   string `json:"version"`
-	StartedAt string `json:"started_at"`
-	Home      string `json:"home"`
+	Port       int    `json:"port"`
+	Token      string `json:"token"`
+	PID        int    `json:"pid"`
+	InstanceID string `json:"instance_id"`
+	Version    string `json:"version"`
+	StartedAt  string `json:"started_at"`
+	Home       string `json:"home"`
 }
 
 func main() {
@@ -55,11 +55,24 @@ func main() {
 	}
 
 	infoPath := filepath.Join(home, "engine.json")
-	if existing, err := readInfo(infoPath); err == nil && existing.PID != os.Getpid() && pidAlive(existing.PID) && healthOK(existing.Port) {
-		// Another engine instance is already running for this data directory.
-		fmt.Printf("lumen-engine already running on port %d (pid %d)\n", existing.Port, existing.PID)
+	lockPath := filepath.Join(home, "lumen-engine.lock")
+	releaseLock, acquired, err := winsys.AcquireSingleInstance(lockPath)
+	if err != nil {
+		log.Fatalf("single-instance lock: %v", err)
+	}
+	if !acquired {
+		if existing, err := readInfo(infoPath); err == nil && existing.Port > 0 {
+			fmt.Printf("lumen-engine already running on port %d (pid %d)\n", existing.Port, existing.PID)
+		} else {
+			fmt.Println("lumen-engine is already running")
+		}
 		return
 	}
+	defer releaseLock()
+
+	// We own the lock, so any existing engine.json is stale.
+	_ = os.Remove(infoPath)
+	_ = os.Remove(infoPath + ".bak")
 
 	token := *tokenFlag
 	if token == "" {
@@ -74,17 +87,19 @@ func main() {
 
 	eng := engine.New(home)
 	info := engineInfo{
-		Port:      actualPort,
-		Token:     token,
-		PID:       os.Getpid(),
-		Version:   engine.Version,
-		StartedAt: time.Now().Format(time.RFC3339),
-		Home:      home,
+		Port:       actualPort,
+		Token:      token,
+		PID:        os.Getpid(),
+		InstanceID: eng.InstanceID(),
+		Version:    engine.Version,
+		StartedAt:  time.Now().Format(time.RFC3339),
+		Home:       home,
 	}
 	if err := writeInfo(infoPath, info); err != nil {
+		_ = ln.Close()
 		log.Fatalf("write engine.json: %v", err)
 	}
-	defer os.Remove(infoPath)
+	defer removeInfoIfOwned(infoPath, info.InstanceID)
 
 	stop := make(chan struct{})
 	srv := engine.NewServer(eng, token, actualPort, func() {
@@ -97,6 +112,10 @@ func main() {
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	go func() {
@@ -112,11 +131,11 @@ func main() {
 	}()
 
 	if eng.Settings().AutoConnect {
-		go eng.ConnectAsync("")
+		go func() { _ = eng.ConnectAsync("") }()
 	}
 
 	fmt.Printf("lumen-engine %s listening on http://%s (pid %d)\n", engine.Version, srv.Addr(), os.Getpid())
-	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("http server stopped: %v", err)
 	}
 	eng.Shutdown()
@@ -145,28 +164,37 @@ func writeInfo(path string, info engineInfo) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	data = append(data, '\n')
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
-func healthOK(port int) bool {
-	client := &http.Client{Timeout: 1200 * time.Millisecond}
-	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/health", port))
-	if err != nil {
-		return false
+func removeInfoIfOwned(path, instanceID string) {
+	info, err := readInfo(path)
+	if err != nil || info.InstanceID != instanceID {
+		return
 	}
-	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
-}
-
-func pidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	cmd := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH")
-	winsys.HideWindow(cmd)
-	out, err := cmd.Output()
-	if err != nil {
-		return false
-	}
-	return bytes.Contains(out, []byte(fmt.Sprintf("%d", pid)))
+	_ = os.Remove(path)
 }

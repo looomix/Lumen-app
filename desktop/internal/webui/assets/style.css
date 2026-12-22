@@ -357,3 +357,28 @@ select option { background: var(--bg); color: var(--text); }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Accessibility and motion preferences */
+:focus-visible {
+  outline: 2px solid var(--accent, #6c8cff) !important;
+  outline-offset: 2px;
+}
+button:disabled, select:disabled, input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.pending-note {
+  color: var(--warning, #f0a44b);
+  font-size: 13px;
+  margin: 0 0 12px;
+  min-height: 18px;
+}
+.pending-note:empty { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

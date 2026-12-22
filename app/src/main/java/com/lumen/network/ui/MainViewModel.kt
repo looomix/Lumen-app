@@ -246,8 +246,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val wasConnected = connState.value == ConnState.CONNECTED
         if (wasConnected) {
             watchJob?.cancel()
-            LumenVpnService.stop(app)
-            delay(600)
+            LumenVpnService.stopAndWait(app)
         }
 
         
@@ -271,8 +270,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         )
         if (!wasConnected) return@launch
         watchJob?.cancel()
-        LumenVpnService.stop(app)
-        delay(800)
+        LumenVpnService.stopAndWait(app)
         try {
             val prepare = LumenVpnService.prepareIntent(app.applicationContext)
             if (prepare != null) {
@@ -341,17 +339,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun isNewer(remote: String, current: String): Boolean {
-        val a = remote.removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
-        val b = current.removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
-        if (a.isEmpty()) return false
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
-        }
-        return false
-    }
+    private fun isNewer(remote: String, current: String): Boolean =
+        com.lumen.network.data.Versioning.isNewer(remote, current)
 
     fun shareLogs(context: android.content.Context) {
         val entries = logs.logs.value.reversed()

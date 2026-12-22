@@ -203,7 +203,9 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · 智能通道",
         "WireGuard channel unavailable; check your network or try again later" to "WireGuard 通道不可用，请检查网络或稍后重试",
         "connection failed" to "连接失败",
-        "unknown error" to "未知错误"
+        "unknown error" to "未知错误",
+        "Connect" to "连接",
+        "Disconnect" to "断开连接"
     )
 
     private val HANT: Map<String, String> = mapOf(
@@ -390,7 +392,9 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · 智慧通道",
         "WireGuard channel unavailable; check your network or try again later" to "WireGuard 通道不可用，請檢查網路或稍後重試",
         "connection failed" to "連線失敗",
-        "unknown error" to "未知錯誤"
+        "unknown error" to "未知錯誤",
+        "Connect" to "連線",
+        "Disconnect" to "中斷連線"
     )
 
     private val FR: Map<String, String> = mapOf(
@@ -572,7 +576,14 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · Canal intelligent",
         "WireGuard channel unavailable; check your network or try again later" to "Canal WireGuard indisponible ; vérifiez votre réseau ou réessayez plus tard",
         "connection failed" to "échec de la connexion",
-        "unknown error" to "erreur inconnue"
+        "unknown error" to "erreur inconnue",
+        "Version" to "Version",
+        "AliDNS · 223.5.5.5" to "AliDNS · 223.5.5.5",
+        "Aurora" to "Aurore",
+        "Nord" to "Nord",
+        "Sakura" to "Sakura",
+        "Connect" to "Connecter",
+        "Disconnect" to "Déconnecter"
     )
 
     private val DE: Map<String, String> = mapOf(
@@ -750,7 +761,18 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · Intelligenter Kanal",
         "WireGuard channel unavailable; check your network or try again later" to "WireGuard-Kanal nicht verfügbar; prüfen Sie Ihr Netzwerk oder versuchen Sie es später erneut",
         "connection failed" to "Verbindung fehlgeschlagen",
-        "unknown error" to "unbekannter Fehler"
+        "unknown error" to "unbekannter Fehler",
+        "System" to "System",
+        "Version" to "Version",
+        "AliDNS · 223.5.5.5" to "AliDNS · 223.5.5.5",
+        "Jitter" to "Jitter",
+        "Download" to "Download",
+        "Aurora" to "Polarlicht",
+        "Nord" to "Nord",
+        "Sakura" to "Sakura",
+        "Status: %s" to "Status: %s",
+        "Connect" to "Verbinden",
+        "Disconnect" to "Trennen"
     )
 
     private val ES: Map<String, String> = mapOf(
@@ -932,7 +954,14 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · Canal inteligente",
         "WireGuard channel unavailable; check your network or try again later" to "Canal WireGuard no disponible; revisa tu red o inténtalo más tarde",
         "connection failed" to "error de conexión",
-        "unknown error" to "error desconocido"
+        "unknown error" to "error desconocido",
+        "AliDNS · 223.5.5.5" to "AliDNS · 223.5.5.5",
+        "Jitter" to "Jitter",
+        "Aurora" to "Aurora",
+        "Nord" to "Nord",
+        "Sakura" to "Sakura",
+        "Connect" to "Conectar",
+        "Disconnect" to "Desconectar"
     )
 
     private val PT: Map<String, String> = mapOf(
@@ -1111,7 +1140,17 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · Canal inteligente",
         "WireGuard channel unavailable; check your network or try again later" to "Canal WireGuard indisponível; verifique sua rede ou tente novamente mais tarde",
         "connection failed" to "falha na conexão",
-        "unknown error" to "erro desconhecido"
+        "unknown error" to "erro desconhecido",
+        "Logs" to "Logs",
+        "AliDNS · 223.5.5.5" to "AliDNS · 223.5.5.5",
+        "Jitter" to "Jitter",
+        "Download" to "Download",
+        "Aurora" to "Aurora",
+        "Nord" to "Nord",
+        "Sakura" to "Sakura",
+        "Status: %s" to "Status: %s",
+        "Connect" to "Conectar",
+        "Disconnect" to "Desconectar"
     )
 
     private val JA: Map<String, String> = mapOf(
@@ -1297,7 +1336,10 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · スマートチャネル",
         "WireGuard channel unavailable; check your network or try again later" to "WireGuard チャネルが利用できません。ネットワークを確認するか、後で再試行してください",
         "connection failed" to "接続失敗",
-        "unknown error" to "不明なエラー"
+        "unknown error" to "不明なエラー",
+        "AliDNS · 223.5.5.5" to "AliDNS · 223.5.5.5",
+        "Connect" to "接続",
+        "Disconnect" to "切断"
     )
 
     private val KO: Map<String, String> = mapOf(
@@ -1483,7 +1525,10 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · 스마트 채널",
         "WireGuard channel unavailable; check your network or try again later" to "WireGuard 채널을 사용할 수 없습니다. 네트워크를 확인하거나 나중에 다시 시도하세요",
         "connection failed" to "연결 실패",
-        "unknown error" to "알 수 없는 오류"
+        "unknown error" to "알 수 없는 오류",
+        "AliDNS · 223.5.5.5" to "AliDNS · 223.5.5.5",
+        "Connect" to "연결",
+        "Disconnect" to "연결 해제"
     )
 
     private val RU: Map<String, String> = mapOf(
@@ -1668,7 +1713,11 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · Умный канал",
         "WireGuard channel unavailable; check your network or try again later" to "Канал WireGuard недоступен; проверьте сеть или повторите позже",
         "connection failed" to "ошибка подключения",
-        "unknown error" to "неизвестная ошибка"
+        "unknown error" to "неизвестная ошибка",
+        "AliDNS · 223.5.5.5" to "AliDNS · 223.5.5.5",
+        "Nord" to "Норд",
+        "Connect" to "Подключить",
+        "Disconnect" to "Отключить"
     )
 
     private val HI: Map<String, String> = mapOf(
@@ -1854,7 +1903,10 @@ internal object L10n {
         "WARP · Smart channel" to "WARP · स्मार्ट चैनल",
         "WireGuard channel unavailable; check your network or try again later" to "WireGuard चैनल अनुपलब्ध; नेटवर्क जाँचें या बाद में पुनः प्रयास करें",
         "connection failed" to "कनेक्शन विफल",
-        "unknown error" to "अज्ञात त्रुटि"
+        "unknown error" to "अज्ञात त्रुटि",
+        "AliDNS · 223.5.5.5" to "AliDNS · 223.5.5.5",
+        "Connect" to "कनेक्ट करें",
+        "Disconnect" to "डिस्कनेक्ट करें"
     )
 
 }
