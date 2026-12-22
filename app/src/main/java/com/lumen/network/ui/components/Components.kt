@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
@@ -29,13 +30,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -55,6 +60,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lumen.network.data.Protocol
+import com.lumen.network.ui.i18n.AppLanguage
 import com.lumen.network.ui.i18n.tr
 import com.lumen.network.ui.theme.LocalLumenColors
 
@@ -311,7 +318,12 @@ fun Sparkline(values: List<Double>, modifier: Modifier = Modifier, color: Color?
 }
 
 @Composable
-fun TopBar(title: String, subtitle: String, badge: String? = null) {
+fun TopBar(
+    title: String,
+    subtitle: String,
+    badge: String? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
     val c = LocalLumenColors.current
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -337,8 +349,125 @@ fun TopBar(title: String, subtitle: String, badge: String? = null) {
                     Text(badge, color = c.primary, fontSize = 10.sp)
                 }
             }
+            Spacer(Modifier.weight(1f))
+            if (trailing != null) trailing()
         }
         Text(subtitle, color = c.textSub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+fun LanguageMenuButton(
+    selectedKey: String,
+    resolvedLabel: String,
+    onPick: (String) -> Unit
+) {
+    val c = LocalLumenColors.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(c.surfaceStrong)
+                .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("🌐", fontSize = 12.sp)
+            Spacer(Modifier.width(5.dp))
+            Text(
+                resolvedLabel,
+                color = c.text,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("⌄", color = c.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .background(c.surface)
+                .heightIn(max = 420.dp)
+        ) {
+            AppLanguage.entries.forEach { lang ->
+                val isCurrent = lang.key == selectedKey
+                val label = if (lang == AppLanguage.SYSTEM) tr("Follow system") else lang.endonym
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            label,
+                            color = if (isCurrent) c.primary else c.text,
+                            fontSize = 13.sp,
+                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    },
+                    trailingIcon = {
+                        if (isCurrent) Text("✓", color = c.primary, fontSize = 13.sp)
+                    },
+                    onClick = {
+                        expanded = false
+                        onPick(lang.key)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ProtocolPicker(current: Protocol, onPick: (Protocol) -> Unit) {
+    val c = LocalLumenColors.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(c.surfaceStrong)
+                .border(1.dp, c.border, RoundedCornerShape(14.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(tr(current.label), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(2.dp))
+                Text(tr(current.detail), color = c.textSub, fontSize = 11.sp)
+            }
+            Text("⌄", color = c.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(c.surface)
+        ) {
+            Protocol.entries.forEach { p ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                tr(p.label),
+                                color = if (p == current) c.primary else c.text,
+                                fontSize = 14.sp,
+                                fontWeight = if (p == current) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Text(tr(p.detail), color = c.textSub, fontSize = 11.sp)
+                        }
+                    },
+                    trailingIcon = {
+                        if (p == current) Text("✓", color = c.primary, fontSize = 14.sp)
+                    },
+                    onClick = {
+                        expanded = false
+                        onPick(p)
+                    }
+                )
+            }
+        }
     }
 }
 

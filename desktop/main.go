@@ -1,7 +1,8 @@
-// Command Lumen is the desktop front-end launcher. It is intentionally thin:
-// it makes sure the background engine (lumen-engine.exe) is running, then opens
-// the local web interface in an application window. All networking, scanning
-// and routing live in the engine process behind a localhost JSON API.
+// Command Lumen is the single desktop client executable. On first launch it
+// re-launches itself in a hidden background-worker mode, then opens the local
+// web interface in an application window. All networking, scanning and routing
+// live in that independent worker process behind a localhost JSON API, while
+// users only see and distribute one client binary.
 package main
 
 import (
@@ -17,8 +18,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/looomix/lumen/desktop/internal/daemon"
 	"github.com/looomix/lumen/desktop/internal/engine"
 )
+
+const daemonFlag = "--engine-daemon"
 
 type engineInfo struct {
 	Port       int    `json:"port"`
@@ -28,7 +32,13 @@ type engineInfo struct {
 }
 
 func main() {
-	stopFlag := flag.Bool("stop", false, "stop the running engine and exit")
+	if len(os.Args) > 1 && os.Args[1] == daemonFlag {
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+		daemon.Main()
+		return
+	}
+
+	stopFlag := flag.Bool("stop", false, "stop the running background worker and exit")
 	versionFlag := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -49,7 +59,7 @@ func main() {
 
 	info, err := ensureEngine(home, infoPath)
 	if err != nil {
-		showError(fmt.Sprintf("Lumen engine could not be started.\n\n%v\n\nData folder: %s", err, home))
+		showError(fmt.Sprintf("Lumen background service could not be started.\n\n%v\n\nData folder: %s", err, home))
 		return
 	}
 	code, err := createBootstrap(info)
@@ -100,20 +110,12 @@ func ensureEngine(home, infoPath string) (engineInfo, error) {
 	if info, err := readInfo(infoPath); err == nil && info.Port > 0 && info.Token != "" && healthOK(info.Port, info.InstanceID) {
 		return info, nil
 	}
-	engineExe := os.Getenv("LUMEN_ENGINE")
-	if engineExe == "" {
-		if exe, err := os.Executable(); err == nil {
-			engineExe = filepath.Join(filepath.Dir(exe), "lumen-engine.exe")
-		}
+	clientExe, err := os.Executable()
+	if err != nil || clientExe == "" {
+		return engineInfo{}, fmt.Errorf("cannot locate the Lumen client executable")
 	}
-	if engineExe == "" {
-		return engineInfo{}, fmt.Errorf("lumen-engine.exe not found")
-	}
-	if _, err := os.Stat(engineExe); err != nil {
-		return engineInfo{}, fmt.Errorf("lumen-engine.exe not found next to Lumen.exe")
-	}
-	if err := startEngineProcess(engineExe, home); err != nil {
-		return engineInfo{}, fmt.Errorf("start engine: %w", err)
+	if err := startEngineProcess(clientExe, home, daemonFlag); err != nil {
+		return engineInfo{}, fmt.Errorf("start background worker: %w", err)
 	}
 
 	deadline := time.Now().Add(15 * time.Second)
@@ -123,7 +125,7 @@ func ensureEngine(home, infoPath string) (engineInfo, error) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	return engineInfo{}, fmt.Errorf("timed out waiting for the engine to answer")
+	return engineInfo{}, fmt.Errorf("timed out waiting for the background worker to answer")
 }
 
 func createBootstrap(info engineInfo) (string, error) {
@@ -173,6 +175,6 @@ func launchBrowser(exe string, args ...string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_ = cmd.Wait()
+	_ = cmd.Process.Release()
 	return nil
 }

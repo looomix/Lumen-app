@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>もっと静かに、開かれたインターネットへ。</strong><br>
-  Android と Windows デスクトップ向けの Cloudflare WARP クライアント<br>
+  Android、Windows、Linux デスクトップ向けの Cloudflare WARP クライアント<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 言語 · 9 テーマ
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,10 +33,10 @@
 
 ---
 
-Lumen は **Android** と **Windows デスクトップ**向けのオープンソース Cloudflare WARP クライアントです。デバイスの通信を MASQUE（HTTP/3 および HTTP/2）または WireGuard 経由で Cloudflare の WARP 出口へ転送し、Cloudflare の無料 WARP サービスを利用します。本ソフトウェアはクライアントのみであり、プロキシ、ノード、サブスクリプション、ネットワークアクセスサービスを販売・ホスト・運営することはありません。
+Lumen は **Android**、**Windows デスクトップ**、**Linux デスクトップ**向けのオープンソース Cloudflare WARP クライアントです。デバイスの通信を MASQUE（HTTP/3 および HTTP/2）または WireGuard 経由で Cloudflare の WARP 出口へ転送し、Cloudflare の無料 WARP サービスを利用します。本ソフトウェアはクライアントのみであり、プロキシ、ノード、サブスクリプション、ネットワークアクセスサービスを販売・ホスト・運営することはありません。
 
 - **Android アプリ** – Kotlin + Jetpack Compose。Go 製データプレーンエンジンを `liblumenengine.so` として同梱（MASQUE H3/H2 + WireGuard + AmneziaWG を 1 つのエンジンに統合）。
-- **Windows デスクトップアプリ** – ネイティブの小型ランチャー（`Lumen.exe`）と、**独立したバックグラウンドエンジンプロセス**（`lumen-engine.exe`）。トークンで保護されたローカル HTTP API を提供し、組み込み UI を配信します。UI はネットワークスタックに直接触れず、エンジン API とのみ通信します。
+- **デスクトップアプリ（Windows / Linux）** – 単一のネイティブ実行ファイル（Windows は `Lumen.exe`、Linux は `Lumen`）。起動時に隠し `--engine-daemon` モードで自身を再起動し、独立したバックグラウンドワーカーとしてトークン保護のローカル HTTP API と組み込み UI を提供します。UI はネットワークスタックに直接触れず、この API とのみ通信します。独立したエンジン実行ファイルは同梱されません。
 
 ## 主な機能
 
@@ -49,7 +49,7 @@ Lumen は **Android** と **Windows デスクトップ**向けのオープンソ
 
 ## ビルド
 
-Android には JDK 17 と Android SDK 35、Windows デスクトップには Windows 10/11 x64 と Go 1.26 が必要です。詳細な手順と API リファレンスは[英語 README](README.md)をご覧ください。
+Android には JDK 17 と Android SDK 35、Windows/Linux デスクトップには Go 1.26 が必要です（Linux は x64、TUN モードは root が必要）。詳細な手順と API リファレンスは[英語 README](README.md)をご覧ください。
 
 ## ライセンス
 

@@ -35,12 +35,12 @@ object GoEngine {
         mode: String,
         profileJson: String,
         udpFd: Int,
-        tcpFd: Int,
+        tcpFds: IntArray,
         overrideHost: String,
         rank: String
     ): String
 
-    private external fun nativeProbe(profileJson: String, udpFd: Int, tcpFd: Int, budgetMs: Int, mode: String): String
+    private external fun nativeProbe(profileJson: String, udpFd: Int, tcpFds: IntArray, budgetMs: Int, mode: String): String
 
     private external fun nativeRotate(): String
 
@@ -68,7 +68,7 @@ object GoEngine {
         mode: String,
         profileJson: String,
         udpFd: Int,
-        tcpFd: Int,
+        tcpFds: IntArray,
         overrideHost: String,
         rank: String
     ): String {
@@ -77,7 +77,7 @@ object GoEngine {
             if (!stopBlocking()) return "ERR: previous session is still stopping"
         }
         return try {
-            val raw = nativeStart(tunFd, mtu, mode, profileJson, udpFd, tcpFd, overrideHost, rank)
+            val raw = nativeStart(tunFd, mtu, mode, profileJson, udpFd, tcpFds, overrideHost, rank)
             if (!raw.startsWith("ERR")) started.set(true)
             raw
         } catch (e: Throwable) {
@@ -134,10 +134,10 @@ object GoEngine {
         }
     }
 
-    fun probe(profileJson: String, udpFd: Int, tcpFd: Int, budgetMs: Int = 3000, mode: String = "auto"): JSONObject? {
+    fun probe(profileJson: String, udpFd: Int, tcpFds: IntArray, budgetMs: Int = 3000, mode: String = "auto"): JSONObject? {
         if (!available) return null
         val raw = try {
-            nativeProbe(profileJson, udpFd, tcpFd, budgetMs, mode)
+            nativeProbe(profileJson, udpFd, tcpFds, budgetMs, mode)
         } catch (_: Throwable) {
             return null
         }

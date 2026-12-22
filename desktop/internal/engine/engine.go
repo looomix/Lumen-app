@@ -605,7 +605,7 @@ func (e *Engine) doConnect(ctx context.Context, protoOverride string, gen uint64
 		proto = st.Protocol
 	}
 	if st.Mode == ModeTUN && !e.isElevatedCached() {
-		e.failGen(gen, "TUN mode needs administrator privileges. Restart Lumen as administrator, or switch to System proxy mode.")
+		e.failGen(gen, "TUN mode needs administrator/root privileges. Restart Lumen as administrator (or with sudo on Linux) to enable TUN mode.")
 		return
 	}
 	if err := e.ensureCores(ctx); err != nil {

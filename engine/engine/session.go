@@ -34,9 +34,9 @@ type session struct {
 	tls    *tls.Config
 	mode   string
 	plan   []attempt
-	udpFd  int
-	tcpFd  int
-	up     atomic.Int64
+	udpFd   int
+	tcpPool *tcpFdPool
+	up      atomic.Int64
 	down   atomic.Int64
 
 	// strikes tracks consecutive failures per gateway in this session (>=2 goes last).
@@ -60,7 +60,7 @@ var (
 	lastGood atomic.Value // string
 )
 
-func Start(fd, mtu int, mode, profileJSON, override string, udpFd, tcpFd int, rank string) error {
+func Start(fd, mtu int, mode, profileJSON, override string, udpFd int, tcpFds []int, rank string) error {
 	switch mode {
 	case "wg", "auto", "h3", "h2":
 	default:
@@ -97,7 +97,7 @@ func Start(fd, mtu int, mode, profileJSON, override string, udpFd, tcpFd int, ra
 		mode:    mode,
 		plan:    buildPlan(mode, override, lastGoodOf(), rank, map[string]int{}),
 		udpFd:   udpFd,
-		tcpFd:   tcpFd,
+		tcpPool: newTCPFdPool(tcpFds),
 		strikes: map[string]int{},
 		rankRaw: rank,
 	}
@@ -278,7 +278,17 @@ func (e *session) dialOnceWith(ctx context.Context, cancel context.CancelFunc, a
 		sni = sniCandidates[n%len(sniCandidates)]
 	}
 	timer := time.AfterFunc(budget, cancel)
-	tun, err := dialMasque(ctx, e.tls, a, sni, e.udpFd, e.tcpFd)
+	tcpFd := -1
+	if a.useH2 {
+		fd, ferr := e.tcpPool.take()
+		if ferr != nil {
+			timer.Stop()
+			cancel()
+			return nil, nil, ferr
+		}
+		tcpFd = fd
+	}
+	tun, err := dialMasque(ctx, e.tls, a, sni, e.udpFd, tcpFd)
 	timer.Stop()
 	if err != nil {
 		e.sniIdx.Add(1)

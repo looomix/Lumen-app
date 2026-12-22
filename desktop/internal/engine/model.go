@@ -1,9 +1,12 @@
 package engine
 
-import "time"
+import (
+	"runtime"
+	"time"
+)
 
-// Version is the desktop engine / UI version.
-const Version = "1.6.2"
+// Version is the desktop client and background worker version.
+const Version = "1.6.3"
 
 // App metadata shown inside the UI (never referenced from README.md).
 const (
@@ -44,11 +47,19 @@ type Settings struct {
 	SamplePerSubnet int    `json:"sample_per_subnet"`
 }
 
+func defaultMode() string {
+	// Linux uses the TUN routing core because there is no portable system proxy.
+	if runtime.GOOS == "linux" {
+		return ModeTUN
+	}
+	return ModeSystemProxy
+}
+
 func defaultSettings() Settings {
 	return Settings{
 		SchemaVersion:   1,
 		Protocol:        ProtoAuto,
-		Mode:            ModeSystemProxy,
+		Mode:            defaultMode(),
 		DNS:             "1.1.1.1",
 		MTU:             1280,
 		MixedPort:       7897,
@@ -71,7 +82,9 @@ func (s *Settings) normalize() {
 	if !okProto {
 		s.Protocol = ProtoAuto
 	}
-	if s.Mode != ModeSystemProxy && s.Mode != ModeTUN {
+	if runtime.GOOS == "linux" {
+		s.Mode = ModeTUN
+	} else if s.Mode != ModeSystemProxy && s.Mode != ModeTUN {
 		s.Mode = ModeSystemProxy
 	}
 	if s.DNS == "" {

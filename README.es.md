@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>Una forma más tranquila de salir a la internet abierta.</strong><br>
-  Cliente Cloudflare WARP para Android y escritorio Windows<br>
+  Cliente Cloudflare WARP para Android, escritorio Windows y Linux<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 idiomas · 9 temas
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,10 +33,10 @@
 
 ---
 
-Lumen es un cliente de Cloudflare WARP de código abierto para **Android** y **escritorio Windows**. Reenvía el tráfico del dispositivo hacia la salida WARP de Cloudflare mediante MASQUE (HTTP/3 y HTTP/2) o WireGuard, usando el servicio WARP gratuito de Cloudflare. Es solo un cliente: no vende, aloja ni opera ningún servicio de proxy, nodo, suscripción o acceso a la red.
+Lumen es un cliente de Cloudflare WARP de código abierto para **Android**, **escritorio Windows** y **escritorio Linux**. Reenvía el tráfico del dispositivo hacia la salida WARP de Cloudflare mediante MASQUE (HTTP/3 y HTTP/2) o WireGuard, usando el servicio WARP gratuito de Cloudflare. Es solo un cliente: no vende, aloja ni opera ningún servicio de proxy, nodo, suscripción o acceso a la red.
 
 - **Aplicación Android** – Kotlin + Jetpack Compose; el motor Go se incluye como `liblumenengine.so` (MASQUE H3/H2 + WireGuard + AmneziaWG en un solo motor).
-- **Aplicación de escritorio Windows** – un pequeño lanzador nativo (`Lumen.exe`) y un **proceso de motor en segundo plano independiente** (`lumen-engine.exe`) que expone una API HTTP local protegida por token y sirve la interfaz integrada. La interfaz nunca toca directamente la pila de red; solo habla con la API del motor.
+- **Aplicación de escritorio (Windows y Linux)** – un único ejecutable nativo (`Lumen.exe` en Windows, `Lumen` en Linux). Al iniciarse se relanza en modo oculto `--engine-daemon` como un proceso de trabajo en segundo plano independiente que expone una API HTTP local protegida por token y sirve la interfaz integrada; la interfaz nunca toca directamente la pila de red. Ya no se distribuye un ejecutable de motor separado.
 
 ## Funciones
 
@@ -49,7 +49,7 @@ Lumen es un cliente de Cloudflare WARP de código abierto para **Android** y **e
 
 ## Compilación
 
-Android requiere JDK 17 y Android SDK 35; el escritorio Windows requiere Windows 10/11 x64 y Go 1.26. Los pasos completos y la referencia de la API están en el [README en inglés](README.md).
+Android requiere JDK 17 y Android SDK 35; el escritorio Windows/Linux requiere Go 1.26 (Linux x64, modo TUN con root). Los pasos completos y la referencia de la API están en el [README en inglés](README.md).
 
 ## Licencia
 

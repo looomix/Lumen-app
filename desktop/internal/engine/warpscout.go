@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,17 +24,7 @@ import (
 	"github.com/looomix/lumen/desktop/internal/winsys"
 )
 
-const (
-	warpscoutVersion = "0.19.0"
-	warpscoutURL     = "https://github.com/vernette/warpscout/releases/download/v0.19.0/warpscout_0.19.0_windows_amd64.zip"
-	warpscoutSize    = 5259624
-	warpscoutSHA     = "94116bf3a5f1a27e9c042693254b1461c90fb97e699bbc9649a730955343f804"
-	mihomoVersion    = "1.19.35"
-	mihomoURL        = "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-compatible-v1.19.35.zip"
-	mihomoSize       = 22436776
-	mihomoSHA        = "ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a"
-	maxExecutableLen = 160 << 20
-)
+const maxExecutableLen = 160 << 20
 
 type coreSpec struct {
 	Key         string
@@ -40,6 +33,7 @@ type coreSpec struct {
 	URL         string
 	ArchiveSize int64
 	ArchiveSHA  string
+	ArchiveKind string
 	ExeName     string
 	Dst         string
 	MaxExeSize  int64
@@ -58,11 +52,11 @@ type coreManifest struct {
 }
 
 func (e *Engine) warpscoutPath() string {
-	return filepath.Join(e.coreDir, "warpscout.exe")
+	return filepath.Join(e.coreDir, warpscoutBinaryName)
 }
 
 func (e *Engine) mihomoPath() string {
-	return filepath.Join(e.coreDir, "mihomo.exe")
+	return filepath.Join(e.coreDir, mihomoBinaryName)
 }
 
 func (e *Engine) accountPath() string {
@@ -74,12 +68,7 @@ func (e *Engine) coreManifestPath() string {
 }
 
 func (e *Engine) coreSpecs() []coreSpec {
-	return []coreSpec{
-		{Key: "warpscout", DisplayName: "warpscout scan engine", Version: warpscoutVersion, URL: warpscoutURL,
-			ArchiveSize: warpscoutSize, ArchiveSHA: warpscoutSHA, ExeName: "warpscout.exe", Dst: e.warpscoutPath(), MaxExeSize: 96 << 20},
-		{Key: "mihomo", DisplayName: "mihomo routing core", Version: mihomoVersion, URL: mihomoURL,
-			ArchiveSize: mihomoSize, ArchiveSHA: mihomoSHA, ExeName: "mihomo.exe", Dst: e.mihomoPath(), MaxExeSize: maxExecutableLen},
-	}
+	return platformCoreSpecs(e)
 }
 
 func (e *Engine) loadCoreManifest() coreManifest {
@@ -193,64 +182,143 @@ func downloadZipExe(ctx context.Context, spec coreSpec) (coreManifestEntry, erro
 	if got := hex.EncodeToString(h.Sum(nil)); got != spec.ArchiveSHA {
 		return coreManifestEntry{}, fmt.Errorf("archive sha256 mismatch: got %s", got)
 	}
-	zr, err := zip.OpenReader(part)
+	rv, err := extractCoreArchive(part, spec)
 	if err != nil {
-		return coreManifestEntry{}, fmt.Errorf("open archive: %w", err)
+		return coreManifestEntry{}, err
 	}
-	defer zr.Close()
-	for _, zf := range zr.File {
-		if zf.FileInfo().IsDir() {
-			continue
-		}
-		base := strings.ToLower(filepath.Base(zf.Name))
-		if base != spec.ExeName && !(spec.ExeName == "mihomo.exe" && strings.HasPrefix(base, "mihomo") && strings.HasSuffix(base, ".exe")) {
-			continue
-		}
-		if zf.UncompressedSize64 > uint64(spec.MaxExeSize) {
-			return coreManifestEntry{}, fmt.Errorf("%s is too large inside archive", base)
-		}
-		rc, err := zf.Open()
+	return rv, nil
+}
+
+func coreEntryMatches(spec coreSpec, entryName string) bool {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(entryName, "\\", "/")))
+	want := strings.ToLower(spec.ExeName)
+	if base == want {
+		return true
+	}
+	if strings.HasPrefix(want, "mihomo") {
+		return strings.HasPrefix(base, "mihomo") && (strings.HasSuffix(base, ".exe") || !strings.Contains(base, "."))
+	}
+	return false
+}
+
+func extractCoreArchive(archivePath string, spec coreSpec) (coreManifestEntry, error) {
+	switch spec.ArchiveKind {
+	case "zip":
+		zr, err := zip.OpenReader(archivePath)
 		if err != nil {
-			return coreManifestEntry{}, err
+			return coreManifestEntry{}, fmt.Errorf("open archive: %w", err)
 		}
-		newPath := spec.Dst + ".new"
-		_ = os.Remove(newPath)
-		out, err := os.OpenFile(newPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-		if err != nil {
+		defer zr.Close()
+		for _, zf := range zr.File {
+			if zf.FileInfo().IsDir() || !coreEntryMatches(spec, zf.Name) {
+				continue
+			}
+			if zf.UncompressedSize64 > uint64(spec.MaxExeSize) {
+				return coreManifestEntry{}, fmt.Errorf("%s is too large inside archive", zf.Name)
+			}
+			rc, err := zf.Open()
+			if err != nil {
+				return coreManifestEntry{}, err
+			}
+			exeSHA, n, err := writeCoreExe(rc, spec)
 			rc.Close()
+			if err != nil {
+				return coreManifestEntry{}, err
+			}
+			return coreManifestEntry{Version: spec.Version, ArchiveSHA: spec.ArchiveSHA, ExeSHA: exeSHA, ExeSize: n}, nil
+		}
+		return coreManifestEntry{}, fmt.Errorf("%s not found inside archive", spec.ExeName)
+
+	case "tar.gz":
+		f, err := os.Open(archivePath)
+		if err != nil {
 			return coreManifestEntry{}, err
 		}
-		exeHash := sha256.New()
-		n, copyErr := io.Copy(io.MultiWriter(out, exeHash), io.LimitReader(rc, spec.MaxExeSize+1))
-		rc.Close()
-		syncErr := out.Sync()
-		closeErr := out.Close()
-		if copyErr != nil || syncErr != nil || closeErr != nil {
-			_ = os.Remove(newPath)
-			if copyErr != nil {
-				return coreManifestEntry{}, copyErr
-			}
-			if syncErr != nil {
-				return coreManifestEntry{}, syncErr
-			}
-			return coreManifestEntry{}, closeErr
+		defer f.Close()
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return coreManifestEntry{}, fmt.Errorf("open gzip archive: %w", err)
 		}
-		if n <= 0 || n > spec.MaxExeSize {
-			_ = os.Remove(newPath)
-			return coreManifestEntry{}, fmt.Errorf("%s extracted size is invalid (%d bytes)", base, n)
+		defer gz.Close()
+		tr := tar.NewReader(gz)
+		for {
+			hdr, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return coreManifestEntry{}, fmt.Errorf("read tar archive: %w", err)
+			}
+			if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+				continue
+			}
+			if !coreEntryMatches(spec, hdr.Name) {
+				continue
+			}
+			if hdr.Size > spec.MaxExeSize {
+				return coreManifestEntry{}, fmt.Errorf("%s is too large inside archive", hdr.Name)
+			}
+			exeSHA, n, err := writeCoreExe(tr, spec)
+			if err != nil {
+				return coreManifestEntry{}, err
+			}
+			return coreManifestEntry{Version: spec.Version, ArchiveSHA: spec.ArchiveSHA, ExeSHA: exeSHA, ExeSize: n}, nil
 		}
-		if err := os.Rename(newPath, spec.Dst); err != nil {
-			_ = os.Remove(newPath)
+		return coreManifestEntry{}, fmt.Errorf("%s not found inside archive", spec.ExeName)
+
+	case "gz":
+		f, err := os.Open(archivePath)
+		if err != nil {
 			return coreManifestEntry{}, err
 		}
-		return coreManifestEntry{
-			Version:    spec.Version,
-			ArchiveSHA: spec.ArchiveSHA,
-			ExeSHA:     hex.EncodeToString(exeHash.Sum(nil)),
-			ExeSize:    n,
-		}, nil
+		defer f.Close()
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return coreManifestEntry{}, fmt.Errorf("open gzip archive: %w", err)
+		}
+		defer gz.Close()
+		exeSHA, n, err := writeCoreExe(gz, spec)
+		if err != nil {
+			return coreManifestEntry{}, err
+		}
+		return coreManifestEntry{Version: spec.Version, ArchiveSHA: spec.ArchiveSHA, ExeSHA: exeSHA, ExeSize: n}, nil
+
+	default:
+		return coreManifestEntry{}, fmt.Errorf("unsupported core archive kind %q", spec.ArchiveKind)
 	}
-	return coreManifestEntry{}, fmt.Errorf("%s not found inside archive", spec.ExeName)
+}
+
+func writeCoreExe(r io.Reader, spec coreSpec) (string, int64, error) {
+	newPath := spec.Dst + ".new"
+	_ = os.Remove(newPath)
+	out, err := os.OpenFile(newPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return "", 0, err
+	}
+	exeHash := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(out, exeHash), io.LimitReader(r, spec.MaxExeSize+1))
+	syncErr := out.Sync()
+	closeErr := out.Close()
+	if copyErr != nil || syncErr != nil || closeErr != nil {
+		_ = os.Remove(newPath)
+		if copyErr != nil {
+			return "", 0, copyErr
+		}
+		if syncErr != nil {
+			return "", 0, syncErr
+		}
+		return "", 0, closeErr
+	}
+	if n <= 0 || n > spec.MaxExeSize {
+		_ = os.Remove(newPath)
+		return "", 0, fmt.Errorf("%s extracted size is invalid (%d bytes)", spec.ExeName, n)
+	}
+	_ = os.Chmod(newPath, 0o755)
+	if err := os.Rename(newPath, spec.Dst); err != nil {
+		_ = os.Remove(newPath)
+		return "", 0, err
+	}
+	return hex.EncodeToString(exeHash.Sum(nil)), n, nil
 }
 
 // loadAccount reads account.json (warpscout format).

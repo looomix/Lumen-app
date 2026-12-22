@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package main
 
@@ -8,8 +8,8 @@ import (
 	"os/exec"
 )
 
-func startEngineProcess(engineExe, home string) error {
-	cmd := exec.Command(engineExe, "-home", home)
+func startEngineProcess(clientExe, home, daemonArg string) error {
+	cmd := exec.Command(clientExe, daemonArg, "-home", home)
 	cmd.Dir = home
 	if err := cmd.Start(); err != nil {
 		return err

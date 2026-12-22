@@ -383,7 +383,8 @@ type probeResult struct {
 // is alive on this network; latency is used for ranking. Per-probe budget 700ms, total budget from the caller.
 // One protected UDP socket is reused sequentially so concurrent reads on one fd cannot steal
 // replies from another probe goroutine.
-func Probe(profileJSON string, udpFd, tcpFd int, budgetMs int, mode string) (string, error) {
+func Probe(profileJSON string, udpFd int, tcpFds []int, budgetMs int, mode string) (string, error) {
+	pool := newTCPFdPool(tcpFds)
 	prof, err := parseProfile(profileJSON)
 	if err != nil {
 		return "", err
@@ -452,7 +453,7 @@ func Probe(profileJSON string, udpFd, tcpFd int, budgetMs int, mode string) (str
 			one = remain
 		}
 		start := time.Now()
-		ok, probedMTU := probeOne(tlsCfg, a, udpFd, tcpFd, one)
+		ok, probedMTU := probeOne(tlsCfg, a, udpFd, pool, one)
 		elapsed := int(time.Since(start).Milliseconds())
 		if ok && mtu == 0 {
 			mtu = probedMTU
@@ -502,8 +503,12 @@ func protoName(a attempt) string {
 //
 // Try MTU sizes one by one with separate budgets; otherwise once the first uses the whole ctx the next two
 // fail immediately on the expired ctx and 1350/1280 are never tested.
-func probeOne(tlsCfg *tls.Config, a attempt, udpFd, tcpFd int, budget time.Duration) (bool, int) {
+func probeOne(tlsCfg *tls.Config, a attempt, udpFd int, pool *tcpFdPool, budget time.Duration) (bool, int) {
 	if a.useH2 {
+		tcpFd, ferr := pool.take()
+		if ferr != nil || tcpFd < 0 {
+			return false, 0
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		defer cancel()
 		if probeTCP(ctx, tlsCfg, a, tcpFd, budget) {

@@ -58,7 +58,9 @@ func RestoreProxy(st ProxyState) error {
 	return nil
 }
 
-func IsElevated() bool { return false }
+// IsElevated reports whether the process can configure a TUN device. On Unix
+// this requires root (or equivalent capabilities), which is checked via euid.
+func IsElevated() bool { return os.Geteuid() == 0 }
 
 func HideWindow(cmd *exec.Cmd) {}
 

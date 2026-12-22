@@ -13,8 +13,8 @@ import (
 	"github.com/looomix/lumen/desktop/internal/winsys"
 )
 
-func startEngineProcess(engineExe, home string) error {
-	cmd := exec.Command(engineExe, "-home", home)
+func startEngineProcess(clientExe, home, daemonArg string) error {
+	cmd := exec.Command(clientExe, daemonArg, "-home", home)
 	cmd.Dir = home
 	winsys.HideWindow(cmd)
 	cmd.SysProcAttr.CreationFlags |= 0x00000008 // DETACHED_PROCESS

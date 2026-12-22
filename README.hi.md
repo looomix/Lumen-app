@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>खुले इंटरनेट तक एक शांत रास्ता।</strong><br>
-  Android और Windows डेस्कटॉप के लिए Cloudflare WARP क्लाइंट<br>
+  Android, Windows और Linux डेस्कटॉप के लिए Cloudflare WARP क्लाइंट<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 भाषाएँ · 9 स्किन
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,10 +33,10 @@
 
 ---
 
-Lumen **Android** और **Windows डेस्कटॉप** के लिए एक ओपन-सोर्स Cloudflare WARP क्लाइंट है। यह डिवाइस का ट्रैफ़िक MASQUE (HTTP/3 और HTTP/2) या WireGuard के ज़रिए Cloudflare के WARP एग्ज़िट तक भेजता है और Cloudflare की मुफ़्त WARP सेवा का उपयोग करता है। यह केवल एक क्लाइंट है: यह कोई प्रॉक्सी, नोड, सब्सक्रिप्शन या नेटवर्क-एक्सेस सेवा न बेचता है, न होस्ट करता है और न चलाता है।
+Lumen **Android**, **Windows डेस्कटॉप** और **Linux डेस्कटॉप** के लिए एक ओपन-सोर्स Cloudflare WARP क्लाइंट है। यह डिवाइस का ट्रैफ़िक MASQUE (HTTP/3 और HTTP/2) या WireGuard के ज़रिए Cloudflare के WARP एग्ज़िट तक भेजता है और Cloudflare की मुफ़्त WARP सेवा का उपयोग करता है। यह केवल एक क्लाइंट है: यह कोई प्रॉक्सी, नोड, सब्सक्रिप्शन या नेटवर्क-एक्सेस सेवा न बेचता है, न होस्ट करता है और न चलाता है।
 
 - **Android ऐप** – Kotlin + Jetpack Compose, Go डेटा-प्लेन इंजन `liblumenengine.so` के रूप में शामिल (MASQUE H3/H2 + WireGuard + AmneziaWG एक ही इंजन में)।
-- **Windows डेस्कटॉप ऐप** – एक छोटा नेटिव लॉन्चर (`Lumen.exe`) और एक **अलग बैकग्राउंड इंजन प्रोसेस** (`lumen-engine.exe`), जो टोकन-सुरक्षित लोकल HTTP API देता है और एम्बेडेड UI परोसता है। UI नेटवर्क स्टैक को सीधे नहीं छूता, केवल इंजन API से बात करता है।
+- **डेस्कटॉप ऐप (Windows और Linux)** – एक ही नेटिव एक्ज़ीक्यूटेबल (`Lumen.exe` Windows पर, `Lumen` Linux पर)। शुरू होने पर यह छिपे `--engine-daemon` मोड में खुद को एक स्वतंत्र बैकग्राउंड वर्कर के रूप में फिर से चलाता है, जो टोकन-सुरक्षित लोकल HTTP API और एम्बेडेड UI देता है; UI केवल इस API से बात करता है। अलग इंजन एक्ज़ीक्यूटेबल अब शामिल नहीं है।
 
 ## मुख्य विशेषताएँ
 
@@ -49,7 +49,7 @@ Lumen **Android** और **Windows डेस्कटॉप** के लिए �
 
 ## बिल्ड
 
-Android के लिए JDK 17 और Android SDK 35; Windows डेस्कटॉप के लिए Windows 10/11 x64 और Go 1.26 आवश्यक हैं। पूरे चरण और API संदर्भ के लिए [अंग्रेज़ी README](README.md) देखें।
+Android के लिए JDK 17 और Android SDK 35; Windows/Linux डेस्कटॉप के लिए Go 1.26 आवश्यक हैं (Linux x64, TUN मोड के लिए root)। पूरे चरण और API संदर्भ के लिए [अंग्रेज़ी README](README.md) देखें।
 
 ## लाइसेंस
 

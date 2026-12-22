@@ -20,6 +20,15 @@ static const char *lumen_getstr(JNIEnv *env, jstring s) {
 static void lumen_putstr(JNIEnv *env, jstring s, const char *p) {
 	if (s != NULL && p != NULL) (*env)->ReleaseStringUTFChars(env, s, p);
 }
+static jsize lumen_arrlen(JNIEnv *env, jintArray a) {
+	return (*env)->GetArrayLength(env, a);
+}
+static jint *lumen_getints(JNIEnv *env, jintArray a) {
+	return (*env)->GetIntArrayElements(env, a, NULL);
+}
+static void lumen_putints(JNIEnv *env, jintArray a, jint *p) {
+	if (a != NULL && p != NULL) (*env)->ReleaseIntArrayElements(env, a, p, JNI_ABORT);
+}
 */
 import "C"
 
@@ -34,21 +43,22 @@ import (
 /*
 The JNI surface is small, fully synchronous and makes no Java callbacks:
 
-  nativeStart(tunFd, mtu, mode, profileJson, udpFd, tcpFd, override, rank) -> "" when started, otherwise the error reason
+  nativeStart(tunFd, mtu, mode, profileJson, udpFd, tcpFds, override, rank) -> "" when started, otherwise the error reason
   nativeStop()      -> closes the current tunnel
   nativeState()     -> {"phase":"connected","code":2,"info":"..."}
   nativeLogs()      -> log lines since the previous poll
   nativeStats()     -> "up|down" byte counters
-  nativeProbe(profileJson, udpFd, tcpFd, budgetMs, mode) -> probe JSON (rank / mtu / results)
+  nativeProbe(profileJson, udpFd, tcpFds, budgetMs, mode) -> probe JSON (rank / mtu / results)
   nativeRotate()    -> "" when the current tunnel was interrupted, otherwise the error reason
   nativeRegister()  -> new profile JSON, or "ERR: ..." on failure
   nativeKeyPair()   -> base64 private/public key pair, or "ERR: ..." on failure
   nativeWgFds()     -> "fd4|fd6" for VpnService.protect()
   nativeLastGood()  -> last successful gateway IP:port
 
-udpFd / tcpFd must be sockets already protected by the app (-1 means absent):
+udpFd / tcpFds must be sockets already protected by the app (-1 / empty means absent):
 Android VpnService captures all traffic, so the tunnel sockets must be protected first,
-otherwise handshake packets would be swallowed by our own TUN.
+otherwise handshake packets would be swallowed by our own TUN. tcpFds is a pool of fresh
+unconnected sockets, one consumed per H2 dial.
 */
 
 func jstrOut(env unsafe.Pointer, s string) C.jstring {
@@ -63,10 +73,32 @@ func jstrIn(env unsafe.Pointer, s C.jstring) (string, func()) {
 	return C.GoString(p), func() { C.lumen_putstr(e, s, p) }
 }
 
+func jintArrayIn(env unsafe.Pointer, arr C.jintArray) []int {
+	if arr == 0 {
+		return nil
+	}
+	e := (*C.JNIEnv)(env)
+	n := int(C.lumen_arrlen(e, arr))
+	if n <= 0 {
+		return []int{}
+	}
+	p := C.lumen_getints(e, arr)
+	if p == nil {
+		return []int{}
+	}
+	defer C.lumen_putints(e, arr, p)
+	raw := unsafe.Slice((*C.jint)(unsafe.Pointer(p)), n)
+	out := make([]int, n)
+	for i, v := range raw {
+		out[i] = int(v)
+	}
+	return out
+}
+
 //export Java_com_lumen_network_core_GoEngine_nativeStart
 func Java_com_lumen_network_core_GoEngine_nativeStart(env unsafe.Pointer, cls C.jobject,
 	fd C.jint, mtu C.jint, mode C.jstring, profile C.jstring,
-	udpFd C.jint, tcpFd C.jint, override C.jstring, rank C.jstring) C.jstring {
+	udpFd C.jint, tcpFds C.jintArray, override C.jstring, rank C.jstring) C.jstring {
 
 	modeStr, freeMode := jstrIn(env, mode)
 	defer freeMode()
@@ -78,7 +110,7 @@ func Java_com_lumen_network_core_GoEngine_nativeStart(env unsafe.Pointer, cls C.
 	defer freeRank()
 
 	err := engine.Start(int(fd), int(mtu), strings.ToLower(strings.TrimSpace(modeStr)),
-		profileStr, strings.TrimSpace(overrideStr), int(udpFd), int(tcpFd), rankStr)
+		profileStr, strings.TrimSpace(overrideStr), int(udpFd), jintArrayIn(env, tcpFds), rankStr)
 	if err != nil {
 		return jstrOut(env, err.Error())
 	}
@@ -113,12 +145,12 @@ func Java_com_lumen_network_core_GoEngine_nativeLastGood(env unsafe.Pointer, cls
 
 //export Java_com_lumen_network_core_GoEngine_nativeProbe
 func Java_com_lumen_network_core_GoEngine_nativeProbe(env unsafe.Pointer, cls C.jobject,
-	profile C.jstring, udpFd C.jint, tcpFd C.jint, budgetMs C.jint, mode C.jstring) C.jstring {
+	profile C.jstring, udpFd C.jint, tcpFds C.jintArray, budgetMs C.jint, mode C.jstring) C.jstring {
 	profileStr, freeProfile := jstrIn(env, profile)
 	defer freeProfile()
 	modeStr, freeMode := jstrIn(env, mode)
 	defer freeMode()
-	raw, err := engine.Probe(profileStr, int(udpFd), int(tcpFd), int(budgetMs), modeStr)
+	raw, err := engine.Probe(profileStr, int(udpFd), jintArrayIn(env, tcpFds), int(budgetMs), modeStr)
 	if err != nil {
 		return jstrOut(env, "ERR: "+err.Error())
 	}

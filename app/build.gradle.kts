@@ -13,8 +13,8 @@ android {
         applicationId = "com.lumen.network"
         minSdk = 24
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.6.2"
+        versionCode = 27
+        versionName = "1.6.3"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -23,7 +23,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
             isUniversalApk = true
         }
     }

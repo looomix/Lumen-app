@@ -14,26 +14,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.lumen.network.data.ChannelKind
 import com.lumen.network.data.ConnState
+import com.lumen.network.data.Keys
 import com.lumen.network.data.formatBytes
 import com.lumen.network.ui.MainViewModel
 import com.lumen.network.ui.components.Dot
 import com.lumen.network.ui.components.GlassCard
-import com.lumen.network.ui.components.SectionTitle
+import com.lumen.network.ui.components.LanguageMenuButton
+import com.lumen.network.ui.components.ProtocolPicker
 import com.lumen.network.ui.components.Sparkline
 import com.lumen.network.ui.components.StatChip
 import com.lumen.network.ui.components.StatusOrb
 import com.lumen.network.ui.components.TopBar
+import com.lumen.network.ui.i18n.AppLanguage
 import com.lumen.network.ui.i18n.tr
 import com.lumen.network.ui.i18n.trf
 import com.lumen.network.ui.theme.LocalLumenColors
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(vm: MainViewModel) {
@@ -44,14 +48,14 @@ fun HomeScreen(vm: MainViewModel) {
     val quality by vm.quality.collectAsStateWithLifecycle()
     val samples by vm.samples.collectAsStateWithLifecycle()
     val ip by vm.publicIp.collectAsStateWithLifecycle()
-    val channels by vm.channels.collectAsStateWithLifecycle()
     val lastError by com.lumen.network.core.LumenVpnService.lastError.collectAsStateWithLifecycle()
     val hint by vm.hint.collectAsStateWithLifecycle()
     val endpoint by vm.liveEndpoint.collectAsStateWithLifecycle()
     val mtu by vm.liveMtu.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     val connected = state == ConnState.CONNECTED
-    val activeChannel = channels.firstOrNull { it.kind == ChannelKind.WARP_WG && it.enabled }
+    val resolvedLanguage = AppLanguage.resolve(s.language)
 
     val statusText = when (state) {
         ConnState.CONNECTED -> tr("Connected · WARP full tunnel, traffic encrypted")
@@ -67,7 +71,18 @@ fun HomeScreen(vm: MainViewModel) {
             .padding(bottom = 24.dp)
     ) {
         Spacer(Modifier.height(20.dp))
-        TopBar("Lumen", tr("One-tap connect, no setup required"), badge = "WARP")
+        TopBar(
+            title = "Lumen",
+            subtitle = tr("One-tap connect, no setup required"),
+            badge = "WARP",
+            trailing = {
+                LanguageMenuButton(
+                    selectedKey = s.language,
+                    resolvedLabel = resolvedLanguage.endonym,
+                    onPick = { key -> scope.launch { vm.update(Keys.language, key) } }
+                )
+            }
+        )
         Spacer(Modifier.height(14.dp))
 
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -124,29 +139,18 @@ fun HomeScreen(vm: MainViewModel) {
         }
 
         Spacer(Modifier.height(18.dp))
-        SectionTitle(tr("Current channel"))
-        Spacer(Modifier.height(10.dp))
         GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            Row(
-                Modifier.fillMaxWidth().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("🌐", fontSize = 28.sp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        tr("WARP · Auto routing"),
-                        color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        activeChannel?.let { "${tr(it.kind.label)} · ${tr(it.statusLabel)}" }
-                            ?: tr("Smart channel · Cloudflare"),
-                        color = c.textSub, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp)
-                    )
+            Column(Modifier.padding(18.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(tr("Protocol"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("Switching reconnects"), color = c.textSub, fontSize = 11.sp)
                 }
+                Spacer(Modifier.height(12.dp))
+                ProtocolPicker(s.protocolMode) { scope.launch { vm.applyProtocol(it.key) } }
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    if (connected) tr("Running") else tr("Idle"),
-                    color = if (connected) c.success else c.textSub, fontSize = 11.sp
+                    tr("Auto: H3 and H2 are dialed together; the first to answer wins. If both fail, WireGuard is tried in the same process without restarting the app. Manual mode dials only the selected channel."),
+                    color = c.textSub, fontSize = 11.sp
                 )
             }
         }
@@ -189,12 +193,12 @@ fun HomeScreen(vm: MainViewModel) {
                 Text(tr("Disclaimer"), color = c.warning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    tr("Lumen is an open-source Cloudflare WARP client. It only forwards local traffic to Cloudflare's WARP egress and does not provide or operate any proxy or network access service. Use it only in compliance with applicable laws, carrier terms, and Cloudflare's terms of service. You accept all consequences of using this software."),
+                    tr("For personal, non-commercial use only, and only where permitted by the laws and regulations of your country or region, your carrier's terms, and Cloudflare's terms of service. Do not use where prohibited. Lumen is an open-source Cloudflare WARP client and is not affiliated with Cloudflare, Inc."),
                     color = c.textSub, fontSize = 11.sp
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    tr("Provided \"AS IS\", without any express or implied warranty. See the Disclaimer section in the project README for the full terms."),
+                    tr("Provided \"AS IS\", without any express or implied warranty. See the project Disclaimer for full terms."),
                     color = c.textSub, fontSize = 10.sp
                 )
             }

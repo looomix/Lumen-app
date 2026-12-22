@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>Ein ruhigerer Weg ins offene Internet.</strong><br>
-  Cloudflare-WARP-Client für Android und Windows-Desktop<br>
+  Cloudflare-WARP-Client für Android, Windows- und Linux-Desktop<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 Sprachen · 9 Designs
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,10 +33,10 @@
 
 ---
 
-Lumen ist ein Open-Source-Cloudflare-WARP-Client für **Android** und **Windows-Desktop**. Er leitet Geräteverkehr über MASQUE (HTTP/3 und HTTP/2) oder WireGuard an den WARP-Ausgang von Cloudflare weiter und nutzt dabei den kostenlosen WARP-Dienst von Cloudflare. Es handelt sich ausschließlich um einen Client: Er verkauft, hostet oder betreibt keine Proxy-, Knoten-, Abo- oder Netzzugangsdienste.
+Lumen ist ein Open-Source-Cloudflare-WARP-Client für **Android**, **Windows-Desktop** und **Linux-Desktop**. Er leitet Geräteverkehr über MASQUE (HTTP/3 und HTTP/2) oder WireGuard an den WARP-Ausgang von Cloudflare weiter und nutzt dabei den kostenlosen WARP-Dienst von Cloudflare. Es handelt sich ausschließlich um einen Client: Er verkauft, hostet oder betreibt keine Proxy-, Knoten-, Abo- oder Netzzugangsdienste.
 
 - **Android-App** – Kotlin + Jetpack Compose; die Go-Datenebene wird als `liblumenengine.so` ausgeliefert (MASQUE H3/H2 + WireGuard + AmneziaWG in einer Engine).
-- **Windows-Desktop-App** – ein kleiner nativer Launcher (`Lumen.exe`) plus ein **separater Hintergrund-Engine-Prozess** (`lumen-engine.exe`) mit tokengeschützter lokaler HTTP-API und eingebetteter Oberfläche. Die Oberfläche berührt den Netzwerk-Stack nie direkt, sondern spricht nur mit der Engine-API.
+- **Desktop-App (Windows und Linux)** – eine einzige native ausführbare Datei (`Lumen.exe` unter Windows, `Lumen` unter Linux). Beim Start startet sie sich im versteckten `--engine-daemon`-Modus als unabhängigen Hintergrund-Worker neu, der eine tokengeschützte lokale HTTP-API bereitstellt und die eingebettete Oberfläche ausliefert; die Oberfläche spricht nur mit dieser API. Eine separate Engine-Datei wird nicht mehr mitgeliefert.
 
 ## Funktionen
 
@@ -49,7 +49,7 @@ Lumen ist ein Open-Source-Cloudflare-WARP-Client für **Android** und **Windows-
 
 ## Build
 
-Android benötigt JDK 17 und Android SDK 35; Windows-Desktop benötigt Windows 10/11 x64 und Go 1.26. Vollständige Schritte und API-Referenz stehen im [englischen README](README.md).
+Android benötigt JDK 17 und Android SDK 35; Windows-/Linux-Desktop benötigt Go 1.26 (Linux x64, TUN-Modus mit root). Vollständige Schritte und API-Referenz stehen im [englischen README](README.md).
 
 ## Lizenz
 

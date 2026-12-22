@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>더 조용하게, 열린 인터넷으로.</strong><br>
-  Android 및 Windows 데스크톱용 Cloudflare WARP 클라이언트<br>
+  Android, Windows 및 Linux 데스크톱용 Cloudflare WARP 클라이언트<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11개 언어 · 9개 스킨
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,10 +33,10 @@
 
 ---
 
-Lumen은 **Android**와 **Windows 데스크톱**을 위한 오픈 소스 Cloudflare WARP 클라이언트입니다. MASQUE(HTTP/3 및 HTTP/2) 또는 WireGuard를 통해 기기 트래픽을 Cloudflare WARP 출구로 전달하며, Cloudflare의 무료 WARP 서비스를 사용합니다. 이 소프트웨어는 클라이언트일 뿐이며 프록시, 노드, 구독 또는 네트워크 접속 서비스를 판매·호스팅·운영하지 않습니다.
+Lumen은 **Android**, **Windows 데스크톱** 및 **Linux 데스크톱**을 위한 오픈 소스 Cloudflare WARP 클라이언트입니다. MASQUE(HTTP/3 및 HTTP/2) 또는 WireGuard를 통해 기기 트래픽을 Cloudflare WARP 출구로 전달하며, Cloudflare의 무료 WARP 서비스를 사용합니다. 이 소프트웨어는 클라이언트일 뿐이며 프록시, 노드, 구독 또는 네트워크 접속 서비스를 판매·호스팅·운영하지 않습니다.
 
 - **Android 앱** – Kotlin + Jetpack Compose, Go 데이터 플레인 엔진을 `liblumenengine.so`로 포함(MASQUE H3/H2 + WireGuard + AmneziaWG를 하나의 엔진에 통합).
-- **Windows 데스크톱 앱** – 작은 네이티브 런처(`Lumen.exe`)와 **별도의 백그라운드 엔진 프로세스**(`lumen-engine.exe`). 토큰으로 보호되는 로컬 HTTP API를 제공하고 내장 UI를 서빙합니다. UI는 네트워크 스택을 직접 건드리지 않고 엔진 API와만 통신합니다.
+- **데스크톱 앱(Windows 및 Linux)** – 단일 네이티브 실행 파일(Windows는 `Lumen.exe`, Linux는 `Lumen`). 실행 시 숨겨진 `--engine-daemon` 모드로 자체 재실행되어 독립 백그라운드 워커로서 토큰 보호 로컬 HTTP API와 내장 UI를 제공합니다. UI는 네트워크 스택을 직접 건드리지 않고 이 API와만 통신합니다. 별도의 엔진 실행 파일은 더 이상 배포되지 않습니다.
 
 ## 주요 기능
 
@@ -49,7 +49,7 @@ Lumen은 **Android**와 **Windows 데스크톱**을 위한 오픈 소스 Cloudfl
 
 ## 빌드
 
-Android는 JDK 17과 Android SDK 35가, Windows 데스크톱은 Windows 10/11 x64와 Go 1.26이 필요합니다. 전체 단계와 API 참고 자료는 [영문 README](README.md)를 확인하세요.
+Android는 JDK 17과 Android SDK 35가, Windows/Linux 데스크톱은 Go 1.26이 필요합니다(Linux x64, TUN 모드는 root 필요). 전체 단계와 API 참고 자료는 [영문 README](README.md)를 확인하세요.
 
 ## 라이선스
 

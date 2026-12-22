@@ -11,6 +11,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -46,6 +47,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 
 class LumenVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -61,8 +63,10 @@ class LumenVpnService : VpnService() {
     private var channelStore: ChannelStore? = null
 
     @Volatile private var networkChanged = false
-    private var lastNetwork: Network? = null
-    private var lastTransport: String? = null
+    private val physicalNetworks = ConcurrentHashMap<Network, String>()
+    private val netStateLock = Any()
+    private var lastPhysicalKey: String? = null
+    private var netBaselineReady = false
     private var netDebounceJob: Job? = null
     private var connectJob: Job? = null
 
@@ -93,44 +97,71 @@ class LumenVpnService : VpnService() {
 
     private fun registerNetworkCallback() {
         runCatching {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    val prev = lastNetwork
-                    val prevTransport = lastTransport
-                    val transportKey = transportKey(network)
-                    lastNetwork = network
-                    lastTransport = transportKey
-                    if (prev != null && (prev != network || (prevTransport != null && prevTransport != transportKey))) {
-                        scheduleNetworkRebuild("default network changed")
-                    }
+                    val caps = cm.getNetworkCapabilities(network) ?: return
+                    if (!isPhysicalNetwork(caps)) return
+                    physicalNetworks[network] = capsTransportKey(caps)
+                    publishPhysicalNetworks()
                 }
 
                 override fun onLost(network: Network) {
-                    if (network == lastNetwork) {
-                        lastNetwork = null
-                        lastTransport = null
-                        scheduleNetworkRebuild("default network lost")
+                    if (physicalNetworks.remove(network) != null) {
+                        publishPhysicalNetworks()
                     }
                 }
 
-                override fun onUnavailable() {
-                    lastNetwork = null
-                    lastTransport = null
-                    scheduleNetworkRebuild("no default network")
-                }
-
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    if (network != lastNetwork) return
+                    if (!isPhysicalNetwork(caps)) {
+                        if (physicalNetworks.remove(network) != null) publishPhysicalNetworks()
+                        return
+                    }
                     val key = capsTransportKey(caps)
-                    val prev = lastTransport
-                    lastTransport = key
-                    if (prev != null && prev != key && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                        scheduleNetworkRebuild("network transport changed")
+                    if (physicalNetworks.put(network, key) != key) {
+                        publishPhysicalNetworks()
                     }
                 }
             }
             netCallback = cb
-            getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(cb)
+            // Only watch physical (non-VPN) networks. A default-network callback also reports our
+            // own VPN network, which made every connect look like a network change and tore down
+            // the tunnel in a loop.
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(request, cb)
+            // Let the initial callback burst settle before treating changes as real handovers.
+            scope.launch {
+                delay(1200)
+                synchronized(netStateLock) {
+                    lastPhysicalKey = physicalNetworkKey()
+                    netBaselineReady = true
+                }
+            }
+        }
+    }
+
+    private fun isPhysicalNetwork(caps: NetworkCapabilities): Boolean =
+        !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+
+    private fun physicalNetworkKey(): String =
+        physicalNetworks.values.distinct().sorted().joinToString(",")
+
+    private fun publishPhysicalNetworks() {
+        val key = physicalNetworkKey()
+        var changed = false
+        synchronized(netStateLock) {
+            if (key != lastPhysicalKey) {
+                val hadBaseline = netBaselineReady && lastPhysicalKey != null
+                lastPhysicalKey = key
+                changed = hadBaseline
+            }
+        }
+        if (changed) {
+            scheduleNetworkRebuild(if (key.isEmpty()) "physical network lost" else "physical network changed")
         }
     }
 
@@ -140,17 +171,12 @@ class LumenVpnService : VpnService() {
         netDebounceJob = scope.launch {
             delay(NET_DEBOUNCE_MS)
             if (!serviceAlive) return@launch
-            if (masqueUp || wgUp || connecting) {
+            // Never abort a handshake that is still in progress; only rebuild an established tunnel.
+            if (masqueUp || wgUp) {
                 networkChanged = true
                 logs.add("INFO", "NET", "$reason, rebuilding tunnel")
             }
         }
-    }
-
-    private fun transportKey(network: Network): String {
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return "unknown"
-        val caps = cm.getNetworkCapabilities(network) ?: return "unknown"
-        return capsTransportKey(caps)
     }
 
     private fun capsTransportKey(caps: NetworkCapabilities): String = when {
@@ -418,10 +444,10 @@ class LumenVpnService : VpnService() {
             transport?.close()
             transport = tr
 
-            if (settings.probeBeforeConnect && rank.isBlank() && (tr.udpFd > 0 || tr.tcpFd > 0)) {
+            if (settings.probeBeforeConnect && rank.isBlank() && (tr.udpFd > 0 || tr.tcpFds.isNotEmpty())) {
                 _hint.value = I18n.tr("Probing endpoints to pick the fastest…")
                 val probe = withContext(Dispatchers.IO) {
-                    GoEngine.probe(profileJson, tr.udpFd, tr.tcpFd, 3000, mode)
+                    GoEngine.probe(profileJson, tr.udpFd, tr.tcpFds, 3000, mode)
                 }
                 if (probe != null) {
                     val pm = probe.optInt("mtu", 0)
@@ -450,7 +476,7 @@ class LumenVpnService : VpnService() {
 
             val started = SystemClock.elapsedRealtime()
             val err = withContext(Dispatchers.IO) {
-                GoEngine.start(pfd.fd, mtu, mode, profileJson, tr.udpFd, tr.tcpFd, lastGood, rank)
+                GoEngine.start(pfd.fd, mtu, mode, profileJson, tr.udpFd, tr.tcpFds, lastGood, rank)
             }
             if (err.isNotBlank()) {
                 logs.add("WARN", "MASQUE", "Engine failed to start: $err")
@@ -715,7 +741,7 @@ class LumenVpnService : VpnService() {
                 return everConnected
             }
             val started = GoEngine.start(
-                pfd.fd, DEFAULT_MTU, "wg", profile.toJson(), -1, -1, endpoint.host + ":" + endpoint.port, ""
+                pfd.fd, DEFAULT_MTU, "wg", profile.toJson(), -1, intArrayOf(), endpoint.host + ":" + endpoint.port, ""
             )
             if (started.isNotBlank()) {
                 logs.add("WARN", "WARPG", "Engine refused to start: $started")

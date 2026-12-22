@@ -134,7 +134,7 @@ private fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
                     fontSize = 13.sp
                 )
                 Text(
-                    tr("\nBy continuing, you confirm that you will use this software only in compliance with applicable laws, your carrier's terms, and Cloudflare's terms of service; you will not use it for any unlawful purpose; and you accept all consequences of using it."),
+                    tr("\nUse this software only where permitted by the laws and regulations of your country or region, your carrier's terms, and Cloudflare's terms of service. Do not download, install, or use it where it is prohibited. Strictly no commercial use is permitted, including resale, paid services, bundling, or paid distribution. You accept all consequences of use."),
                     fontSize = 13.sp
                 )
                 Text(

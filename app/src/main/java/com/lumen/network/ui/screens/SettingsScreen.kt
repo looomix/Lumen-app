@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lumen.network.data.AppEntry
 import com.lumen.network.data.Keys
-import com.lumen.network.data.Protocol
 import com.lumen.network.data.ThemeMode
 import com.lumen.network.ui.MainViewModel
 import android.content.Intent
@@ -115,23 +114,6 @@ fun SettingsScreen(vm: MainViewModel) {
                             Spacer(Modifier.height(10.dp))
                             Text(
                                 tr("Endpoints are ordered by measured latency. DNS and per-app routing are under Egress & split."),
-                                color = c.textSub, fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-                item {
-                    GlassCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(18.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(tr("Protocol"), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text(tr("Switching reconnects"), color = c.textSub, fontSize = 11.sp)
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            ProtocolPicker(s.protocolMode) { scope.launch { vm.applyProtocol(it.key) } }
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                tr("Auto: H3 and H2 are dialed together; the first to answer wins. If both fail, WireGuard is tried in the same process without restarting the app. Manual mode dials only the selected channel."),
                                 color = c.textSub, fontSize = 11.sp
                             )
                         }
@@ -376,59 +358,6 @@ private fun SplitAppPicker(
             }
         }
     )
-}
-
-@Composable
-private fun ProtocolPicker(current: Protocol, onPick: (Protocol) -> Unit) {
-    val c = LocalLumenColors.current
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(c.surfaceStrong)
-                .border(1.dp, c.border, RoundedCornerShape(14.dp))
-                .clickable { expanded = true }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(tr(current.label), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(2.dp))
-                Text(tr(current.detail), color = c.textSub, fontSize = 11.sp)
-            }
-            Text("⌄", color = c.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.background(c.surface)
-        ) {
-            Protocol.entries.forEach { p ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(
-                                tr(p.label),
-                                color = if (p == current) c.primary else c.text,
-                                fontSize = 14.sp,
-                                fontWeight = if (p == current) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                            Text(tr(p.detail), color = c.textSub, fontSize = 11.sp)
-                        }
-                    },
-                    trailingIcon = {
-                        if (p == current) Text("✓", color = c.primary, fontSize = 14.sp)
-                    },
-                    onClick = {
-                        expanded = false
-                        onPick(p)
-                    }
-                )
-            }
-        }
-    }
 }
 
 @Composable

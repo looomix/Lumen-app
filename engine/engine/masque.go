@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	connectip "github.com/Diniboy1123/connect-ip-go"
@@ -56,6 +57,43 @@ func (t *masqueTunnel) close() {
 			fn()
 		}
 	})
+}
+
+// tcpFdPool hands out one fresh protected, unconnected TCP socket per dial.
+//
+// A connected socket cannot be reused for another destination, and dup'ing the same fd
+// shares its connection state. Kotlin therefore pre-creates a pool of VpnService.protect()ed
+// sockets and the engine consumes a new one for every TCP candidate.
+type tcpFdPool struct {
+	fds  []int
+	next atomic.Int32
+}
+
+func newTCPFdPool(fds []int) *tcpFdPool {
+	if fds == nil {
+		return nil
+	}
+	clean := make([]int, 0, len(fds))
+	for _, fd := range fds {
+		if fd >= 0 {
+			clean = append(clean, fd)
+		}
+	}
+	return &tcpFdPool{fds: clean}
+}
+
+// take returns the next protected fd. A nil pool means no protected sockets are configured
+// (desktop/test path), so -1 lets the caller fall back to net.Dialer. An exhausted pool is
+// an error rather than an unprotected dial, which would be captured by our own TUN.
+func (p *tcpFdPool) take() (int, error) {
+	if p == nil {
+		return -1, nil
+	}
+	i := int(p.next.Add(1)) - 1
+	if i >= len(p.fds) {
+		return -1, errors.New("protected TCP socket pool exhausted")
+	}
+	return p.fds[i], nil
 }
 
 // dialMasque dials according to the protocol.
@@ -287,6 +325,14 @@ func dialH2(ctx context.Context, parent *tls.Config, ep *net.TCPAddr, sni string
 //
 // This lets H2 switch to any gateway/port while the socket stays protected by VpnService.protect():
 // protection must happen before connect and is done by Kotlin; the engine chooses the destination.
+func isIPv6Socket(fd int) bool {
+	if sa, err := unix.Getsockname(fd); err == nil {
+		_, ok := sa.(*unix.SockaddrInet6)
+		return ok
+	}
+	return false
+}
+
 func connectTCPFd(ctx context.Context, fd int, ep *net.TCPAddr, budget time.Duration) (net.Conn, error) {
 	if d, ok := ctx.Deadline(); ok {
 		if left := time.Until(d); left < budget {
@@ -307,15 +353,35 @@ func connectTCPFd(ctx context.Context, fd int, ep *net.TCPAddr, budget time.Dura
 	}
 
 	var sa unix.Sockaddr
-	if ip4 := ep.IP.To4(); ip4 != nil {
-		s := &unix.SockaddrInet4{Port: ep.Port}
-		copy(s.Addr[:], ip4)
-		sa = s
-	} else if ip6 := ep.IP.To16(); ip6 != nil {
-		s := &unix.SockaddrInet6{Port: ep.Port}
-		copy(s.Addr[:], ip6)
-		sa = s
+	ip4 := ep.IP.To4()
+	ip16 := ep.IP.To16()
+	// Java sockets on Android are created as dual-stack AF_INET6 sockets, while a plain
+	// SockaddrInet4 connect on an AF_INET6 socket fails with EINVAL. Match the address
+	// family to the socket and use an IPv4-mapped address for IPv4 destinations.
+	if isIPv6Socket(d) {
+		if ip4 != nil {
+			s := &unix.SockaddrInet6{Port: ep.Port}
+			s.Addr[10] = 0xff
+			s.Addr[11] = 0xff
+			copy(s.Addr[12:], ip4)
+			sa = s
+		} else if ip16 != nil {
+			s := &unix.SockaddrInet6{Port: ep.Port}
+			copy(s.Addr[:], ip16)
+			sa = s
+		}
 	} else {
+		if ip4 != nil {
+			s := &unix.SockaddrInet4{Port: ep.Port}
+			copy(s.Addr[:], ip4)
+			sa = s
+		} else if ip16 != nil {
+			s := &unix.SockaddrInet6{Port: ep.Port}
+			copy(s.Addr[:], ip16)
+			sa = s
+		}
+	}
+	if sa == nil {
 		_ = unix.Close(d)
 		return nil, errors.New("invalid TCP destination address")
 	}

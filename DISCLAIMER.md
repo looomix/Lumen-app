@@ -1,11 +1,11 @@
 # Disclaimer and Terms of Use
 
-**Version:** 1.1
-**Effective date:** 21 December 2026
+**Version:** 1.2
+**Effective date:** 22 December 2026
 **Applies to:** Lumen (the "Software"), including the Android client source code and packages, the
-Windows desktop launcher and engine, the bundled engine binaries (`liblumenengine.so`,
-`lumen-engine.exe`, `warpscout`, `mihomo`), official builds, documentation and examples in this
-repository.
+Windows and Linux desktop client (single executable with its background worker mode), the bundled
+engine binaries (`liblumenengine.so`, `warpscout`, `mihomo`), official builds, documentation and
+examples in this repository.
 
 > This document is the complete statement of the project regarding the nature of the Software,
 > lawful use, exclusion of warranties, allocation of liability and risk warnings. The Disclaimer
@@ -25,6 +25,12 @@ repository.
 2. **Whether you may use it, and where, is your own decision and your own responsibility.** Some
    jurisdictions license, register or restrict cross-border network access and international
    gateway channels; establishing or using such channels without authorisation may be unlawful.
+   **If the Software is prohibited by the laws or regulations of your country or region, you must
+   not download, install or use it.**
+2.1 **Strictly no commercial use.** The Software is provided for personal, non-commercial use
+   only. You must not use it for any commercial purpose, including resale, paid or subscription
+   services, bundling, advertising, paid distribution or commercial deployment, and must not
+   charge fees or solicit donations under the project's name.
 3. The Software is provided **"AS IS" and without any warranty**: no guarantee of connectivity,
    speed, egress location, site availability or anonymity.
 4. To the maximum extent permitted by law the **authors are not liable** for any loss; you bear
@@ -39,9 +45,10 @@ repository.
 
 ## 1. Definitions
 
-1.1 **"Software"** means the Lumen Android client, the Lumen Windows desktop client (launcher,
-engine and embedded UI), the bundled Go engine binaries and third-party cores, official packages,
-and updates, patches and documentation published by the authors under this project.
+1.1 **"Software"** means the Lumen Android client, the Lumen Windows and Linux desktop client
+(single executable, background worker mode and embedded UI), the bundled Go engine binaries and
+third-party cores, official packages, and updates, patches and documentation published by the
+authors under this project.
 
 1.2 **"Authors"** means the repository owner and contributors (as recorded in commit history),
 acting in a personal capacity and **not on behalf of any company, organisation or Cloudflare, Inc.**
@@ -51,14 +58,14 @@ publishes, distributes, sublicenses, sells or otherwise uses the Software. If yo
 of an organisation you represent that you are authorised to do so and that the organisation is
 bound by this document.
 
-1.4 **"Official channel"** means the Releases page of the project repository
-(`github.com/looomix/Lumen-app`) and any other location expressly designated there. Downloads from
-any other site, drive, store, group or paid plan are not official.
+1.4 **"Official channel"** means the public Releases page of the project's source repository and
+any other location expressly designated there. Downloads from any other site, drive, store, group
+or paid plan are not official.
 
 1.5 **"Third-party services"** means services the Software depends on but that are provided
 independently by others, including Cloudflare, Inc.'s WARP / MASQUE ingress and device-registration
-API, the Android platform, the Windows operating system and browser used to render the desktop UI,
-and any DNS resolver you configure.
+API, the Android platform, the Windows or Linux operating system and browser used to render the
+desktop UI, and any DNS resolver you configure.
 
 1.6 **"Third-party components"** means open-source software bundled with or invoked by the
 Software, including `warpscout` (MIT), `mihomo` (GPL-3.0), quic-go, wireguard-go and AndroidX
@@ -149,6 +156,17 @@ your sole responsibility.**
 technically unable to do so. The Authors nevertheless reserve the right to **stop distributing,
 unpublish the repository, remove releases or terminate the project** at any time upon learning of
 manifestly unlawful use, receiving a lawful request or facing legal risk, without liability to you.
+
+4.6 **Strictly no commercial use.** You must not use the Software for any commercial purpose,
+including resale, paid or subscription services, bundling with paid products, advertising, paid
+distribution, commercial deployment or charging fees under the project's name. This restriction is
+a term of use and risk allocation; it does not reduce the copyright permissions granted by the MIT
+License to the source code (see Section 10.1.1).
+
+4.7 **Local prohibition.** If the laws or regulations of your country or region prohibit or
+restrict downloading, installing, using or providing the Software, you must not do so. You are
+solely responsible for verifying the legal status of the Software where you are; the Authors grant
+no licence, exemption or compliance certificate for any jurisdiction.
 
 ---
 
@@ -442,9 +460,9 @@ which are resolved under their own terms.
 
 ## 17. Survival and contact
 
-17.1 **Survival.** Sections 3 (Nature of the Software), 6 (No warranty), 7 (Limitation of
-liability), 8 (Your indemnity), 10 (Intellectual property), 13 (Export control) and 16 (Governing
-law) **survive** termination of this document or of your use.
+17.1 **Survival.** Sections 3 (Nature of the Software), 4 (Lawful use, including 4.6 and 4.7), 6
+(No warranty), 7 (Limitation of liability), 8 (Your indemnity), 10 (Intellectual property), 13
+(Export control) and 16 (Governing law) **survive** termination of this document or of your use.
 
 17.2 **No third-party beneficiaries.** Except as expressly stated, this document creates no rights
 for third parties.

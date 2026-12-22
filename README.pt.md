@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>Uma forma mais tranquila de chegar à internet aberta.</strong><br>
-  Cliente Cloudflare WARP para Android e desktop Windows<br>
+  Cliente Cloudflare WARP para Android, desktop Windows e Linux<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 idiomas · 9 temas
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,10 +33,10 @@
 
 ---
 
-O Lumen é um cliente Cloudflare WARP de código aberto para **Android** e **desktop Windows**. Ele encaminha o tráfego do dispositivo para a saída WARP da Cloudflare via MASQUE (HTTP/3 e HTTP/2) ou WireGuard, usando o serviço WARP gratuito da Cloudflare. É apenas um cliente: não vende, hospeda nem opera qualquer serviço de proxy, nó, assinatura ou acesso à rede.
+O Lumen é um cliente Cloudflare WARP de código aberto para **Android**, **desktop Windows** e **desktop Linux**. Ele encaminha o tráfego do dispositivo para a saída WARP da Cloudflare via MASQUE (HTTP/3 e HTTP/2) ou WireGuard, usando o serviço WARP gratuito da Cloudflare. É apenas um cliente: não vende, hospeda nem opera qualquer serviço de proxy, nó, assinatura ou acesso à rede.
 
 - **Aplicativo Android** – Kotlin + Jetpack Compose, com o motor Go fornecido como `liblumenengine.so` (MASQUE H3/H2 + WireGuard + AmneziaWG em um único motor).
-- **Aplicativo para desktop Windows** – um pequeno iniciador nativo (`Lumen.exe`) e um **processo de motor em segundo plano separado** (`lumen-engine.exe`) que expõe uma API HTTP local protegida por token e serve a interface incorporada. A interface nunca toca diretamente a pilha de rede; apenas conversa com a API do motor.
+- **Aplicativo para desktop (Windows e Linux)** – um único executável nativo (`Lumen.exe` no Windows, `Lumen` no Linux). Ao abrir, ele se relança no modo oculto `--engine-daemon` como um processo de trabalho em segundo plano independente que expõe uma API HTTP local protegida por token e serve a interface incorporada; a interface nunca toca diretamente a pilha de rede. Nenhum executável de motor separado é distribuído.
 
 ## Recursos
 
@@ -49,7 +49,7 @@ O Lumen é um cliente Cloudflare WARP de código aberto para **Android** e **des
 
 ## Compilação
 
-Android requer JDK 17 e Android SDK 35; o desktop Windows requer Windows 10/11 x64 e Go 1.26. Os passos completos e a referência da API estão no [README em inglês](README.md).
+Android requer JDK 17 e Android SDK 35; o desktop Windows/Linux requer Go 1.26 (Linux x64, modo TUN com root). Os passos completos e a referência da API estão no [README em inglês](README.md).
 
 ## Licença
 

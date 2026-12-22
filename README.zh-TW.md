@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>更安靜地連上開放的網際網路。</strong><br>
-  適用於 Android 與 Windows 桌面端的 Cloudflare WARP 用戶端<br>
+  適用於 Android、Windows 與 Linux 桌面端的 Cloudflare WARP 用戶端<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 種語言 · 9 款面板
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,10 +33,10 @@
 
 ---
 
-Lumen 是一套適用於 **Android** 與 **Windows 桌面端**的開源 Cloudflare WARP 用戶端。它透過 MASQUE（HTTP/3 與 HTTP/2）或 WireGuard 將裝置流量轉送到 Cloudflare 的 WARP 出口，並使用 Cloudflare 免費的 WARP 服務。它只是用戶端：不販售、不代管，也不營運任何代理、節點、訂閱或網路存取服務。
+Lumen 是一套適用於 **Android**、**Windows 與 Linux 桌面端**的開源 Cloudflare WARP 用戶端。它透過 MASQUE（HTTP/3 與 HTTP/2）或 WireGuard 將裝置流量轉送到 Cloudflare 的 WARP 出口，並使用 Cloudflare 免費的 WARP 服務。它只是用戶端：不販售、不代管，也不營運任何代理、節點、訂閱或網路存取服務。
 
 - **Android 應用程式** – Kotlin + Jetpack Compose，Go 資料平面引擎以 `liblumenengine.so` 形式隨應用程式提供（MASQUE H3/H2 + WireGuard + AmneziaWG 整合在同一個引擎中）。
-- **Windows 桌面應用程式** – 精巧的原生啟動器（`Lumen.exe`）加上**獨立的後台引擎處理程序**（`lumen-engine.exe`），提供受權杖保護的本機 HTTP API 並代管內嵌介面。介面從不直接操作網路堆疊，只與引擎 API 通訊。
+- **桌面應用程式（Windows 與 Linux）** – 單一原生執行檔（Windows 為 `Lumen.exe`，Linux 為 `Lumen`）。啟動後以隱藏的 `--engine-daemon` 模式重新啟動自身作為獨立後台工作處理程序，提供受權杖保護的本機 HTTP API 並代管內嵌介面；介面從不直接操作網路堆疊，只與後台工作處理程序 API 通訊。不再隨包分發獨立的引擎執行檔。
 
 ## 功能亮點
 
@@ -49,7 +49,7 @@ Lumen 是一套適用於 **Android** 與 **Windows 桌面端**的開源 Cloudfla
 
 ## 建置
 
-Android 端需要 JDK 17 與 Android SDK 35；Windows 桌面端需要 Windows 10/11 x64 與 Go 1.26。完整步驟與 API 說明請見[英文 README](README.md)。
+Android 端需要 JDK 17 與 Android SDK 35；Windows/Linux 桌面端需要 Go 1.26（Linux 為 x64，TUN 模式需 root）。完整步驟與 API 說明請見[英文 README](README.md)。
 
 ## 授權
 

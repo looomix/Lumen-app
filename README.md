@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>A quieter way onto the open internet.</strong><br>
-  Cloudflare WARP client for Android and Windows desktop<br>
+  Cloudflare WARP client for Android, Windows and Linux desktop<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 languages · 9 skins
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,16 +33,18 @@
 
 ---
 
-Lumen is an open-source Cloudflare WARP client for **Android** and **Windows desktop**. It forwards
+Lumen is an open-source Cloudflare WARP client for **Android**, **Windows** and **Linux desktop**. It forwards
 device traffic to Cloudflare's WARP egress over MASQUE (HTTP/3 and HTTP/2) or WireGuard, using
 Cloudflare's free WARP service. It is a client only: it does not sell, host or operate any proxy,
 node, subscription or network-access service.
 
 - **Android app** – Kotlin + Jetpack Compose, with the Go data-plane engine shipped as
   `liblumenengine.so` (MASQUE H3/H2 + WireGuard + AmneziaWG inside one engine).
-- **Windows desktop app** – a small native launcher (`Lumen.exe`) plus a **separate background
-  engine process** (`lumen-engine.exe`) that exposes a token-protected local HTTP API and serves the
-  embedded UI. The UI never touches the network stack directly; it only talks to the engine API.
+- **Desktop app (Windows and Linux)** – one native executable (`Lumen.exe` on Windows, `Lumen` on
+  Linux). On launch it re-launches itself in a hidden **background-worker mode**
+  (`--engine-daemon`), which exposes a token-protected local HTTP API and serves the embedded UI.
+  The UI never touches the network stack directly; it only talks to the worker API. No separate
+  engine executable is shipped to users.
 
 ## Features
 
@@ -52,7 +54,7 @@ node, subscription or network-access service.
 | Endpoints | WARP registration, H3 default pool (4 IPv4 + 4 IPv6 ingress hosts × 7 UDP ports = 56) and H2 expanded pool (24 IPv4 + 24 IPv6 ingress hosts × 7 TCP ports = 336 when IPv6 is available; 168 IPv4-only), Android WireGuard pool (18 hosts × 7 ports), endpoint scanning ranked by real handshake latency, per-network cache, manual rotation, cached top-3 failover |
 | DNS | Cloudflare / Google / AliDNS, applied inside the tunnel |
 | Per-app routing (Android) | Off, include list, exclude list |
-| Desktop routing | System proxy mode (default) or TUN mode (requires administrator) |
+| Desktop routing | Windows: system proxy mode (default) or TUN mode (requires administrator). Linux: TUN mode (requires root) |
 | Diagnostics | Connectivity self-test, latency / jitter / loss / throughput probes, redacted in-memory log ring (max 300 entries) |
 | Auto-connect | Start on boot / app launch (opt-in) |
 | Languages (11) | English, 简体中文, 繁體中文, Français, Deutsch, Español, Português, 日本語, 한국어, Русский, हिन्दी, plus "Follow system" |
@@ -74,12 +76,14 @@ this README.
 │   ├── third_party/quic-go/ Vendored QUIC stack (with the BBR congestion control sender)
 │   ├── scripts/             Android cross-compilation script
 │   └── docs/                JNI integration notes
-├── desktop/                 Windows desktop client (pure Go standard library)
-│   ├── main.go              Lumen.exe launcher (starts the engine, opens the app window)
-│   ├── cmd/lumen-engine/    lumen-engine.exe entry point (background daemon)
+├── desktop/                 Windows + Linux desktop client (pure Go standard library)
+│   ├── main.go              Single client executable (re-launches itself as the hidden worker)
+│   ├── platform_*.go        Windows/Linux process, window and privilege helpers
+│   ├── cmd/lumen-engine/    Optional development entry point for the worker
 │   └── internal/
+│       ├── daemon/          Background worker: HTTP API, token, single-instance lock, lifecycle
 │       ├── engine/          WARP account, endpoint scan, mihomo supervision, state machine, HTTP API
-│       ├── winsys/          Windows system proxy registry + notifications, elevation check
+│       ├── winsys/          Windows proxy/elevation helpers and Linux privilege check
 │       └── webui/           Embedded UI (HTML/CSS/JS, 11 languages, 9 skins)
 ├── dist/                    Ready-to-run packages (see "Artifacts" below)
 ├── docs/                    Historical notes
@@ -95,8 +99,8 @@ this README.
 Requirements: JDK 17, Android SDK (platform 35, build-tools 35), Gradle wrapper included.
 
 ```bash
-./gradlew assembleDebug          # debug APKs (per-ABI + universal)
-./gradlew assembleRelease        # release APKs (signed when keystore.properties / env vars are present)
+./gradlew assembleDebug          # debug APKs (arm64-v8a, armeabi-v7a, x86_64, x86, universal)
+./gradlew assembleRelease        # release APKs (same five variants; signed when keystore.properties / env vars are present)
 ```
 
 Release signing reads `LUMEN_STORE_FILE`, `LUMEN_STORE_PASS`, `LUMEN_KEY_ALIAS`, `LUMEN_KEY_PASS`
@@ -115,59 +119,70 @@ Key modules:
 
 The Go source that builds `liblumenengine.so` lives in [`engine/`](engine/README.md). It is the same
 code that is shipped inside the APKs (MASQUE H3/H2, WireGuard, TUN pump and JNI facade), and its
-prebuilt binaries are already placed under `app/src/main/jniLibs/`. Rebuild them with
-`engine/scripts/build-android.sh` using an Android NDK. Pure logic tests run on any platform with
-`cd engine && go test ./engine`; tests that need a real network are skipped unless `LUMEN_LIVE=1`.
+prebuilt binaries are already placed under `app/src/main/jniLibs/` (four ABIs: `arm64-v8a`,
+`armeabi-v7a`, `x86_64`, `x86`). Rebuild them with `engine/scripts/build-android.sh` using an
+Android NDK. Unit tests run on Linux with `cd engine && go test ./engine`; tests that need a real
+network are skipped unless `LUMEN_LIVE=1`.
 
-## Windows desktop
+## Desktop (Windows and Linux)
 
-Requirements: Windows 10/11 x64, Go 1.26+ for building.
+Requirements: Windows 10/11 x64 or Linux x64, Go 1.26+ for building. The desktop package ships a
+single executable; the background worker is the same binary started with the hidden
+`--engine-daemon` flag.
 
 ```powershell
+# Windows
 cd desktop
 go build -trimpath -ldflags "-s -w -H=windowsgui" -o ..\dist\Lumen-Desktop-win64\Lumen.exe .
-go build -trimpath -ldflags "-s -w" -o ..\dist\Lumen-Desktop-win64\lumen-engine.exe .\cmd\lumen-engine
 ```
 
-Runtime layout of the desktop package:
+```bash
+# Linux
+cd desktop
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/Lumen-Desktop-linux-x64/Lumen .
+```
+
+Runtime layout:
 
 ```
-Lumen-Desktop-win64\
-├── Lumen.exe                  Launcher: starts lumen-engine.exe hidden, opens the app window (Edge/Chrome --app)
-├── lumen-engine.exe           Background engine: HTTP API on 127.0.0.1:<random port>, token in engine.json
-└── cores\
-    ├── warpscout.exe          Cloudflare WARP registration + endpoint scanning (third-party, MIT)
-    ├── mihomo.exe             MASQUE/WireGuard data plane (third-party, GPL-3.0)
-    ├── warpscout-LICENSE.txt
-    └── mihomo-LICENSE.txt
+Lumen-Desktop-win64\            Lumen-Desktop-linux-x64/
+├── Lumen.exe                   ├── Lumen          Single client executable
+└── cores\                      └── cores/
+    ├── warpscout.exe               ├── warpscout  WARP registration + endpoint scanning (MIT)
+    ├── mihomo.exe                  ├── mihomo     MASQUE/WireGuard data plane (GPL-3.0)
+    ├── warpscout-LICENSE.txt       ├── warpscout-LICENSE.txt
+    └── mihomo-LICENSE.txt          └── mihomo-LICENSE.txt
 ```
 
 How it works:
 
-1. `Lumen.exe` checks `engine.json` in the app data directory (`%APPDATA%\Lumen`, or `-home <dir>`,
-   or `LUMEN_HOME`), verifies the running engine through `/api/health` (including its per-process
-   `instance_id`), and starts `lumen-engine.exe` as a detached background process if it is not
-   already running.
-2. `lumen-engine.exe` acquires a single-instance lock (`lumen-engine.lock`), picks a free localhost
-   port, atomically writes `engine.json` (port + random master token + `instance_id`), registers a
-   WARP account on first use via `warpscout`, scans endpoints, renders a mihomo config for the
-   chosen protocol and supervises the `mihomo.exe` child process in a Windows Job Object.
-3. The launcher calls `POST /api/bootstrap` with the master token in `X-Lumen-Token`, then opens
+1. `Lumen.exe` / `Lumen` checks `engine.json` in the data directory (next to the executable, or
+   `-home <dir>`, or `LUMEN_HOME`), verifies the running worker through `/api/health` (including
+   its per-process `instance_id`), and if needed re-launches **itself** with
+   `--engine-daemon -home <dir>` as a detached background worker. No second executable is shipped.
+2. The background worker acquires a single-instance lock (`lumen-engine.lock`), picks a free
+   localhost port, atomically writes `engine.json` (port + random master token + `instance_id`),
+   registers a WARP account on first use via `warpscout`, scans endpoints, renders a mihomo config
+   for the chosen protocol and supervises the `mihomo` child process (Windows Job Object).
+3. The UI launcher calls `POST /api/bootstrap` with the master token in `X-Lumen-Token`, then opens
    `http://127.0.0.1:<port>/#bootstrap=<code>` in an app-mode browser window with its own profile
    directory. The UI exchanges the one-time 90-second code via `POST /api/session` for a 24-hour
    `HttpOnly; SameSite=Strict` `lumen_session` cookie; subsequent API calls are same-origin and
    cookie-authenticated. Tokens never appear in URLs, query strings or browser history.
 4. Connecting succeeds only after the engine can fetch `cloudflare.com/cdn-cgi/trace` through the
-   local mixed proxy, which proves the tunnel carries real traffic. In system-proxy mode the engine
+   local mixed proxy, which proves the tunnel carries real traffic. On Windows, system-proxy mode
    journals the previous HKCU proxy settings in `proxy-backup.json` and restores them on disconnect
    or exit only if the current proxy still points to Lumen's own port. A 60-second health probe and
    supervisor restart the data plane if mihomo exits unexpectedly.
 
 Useful flags and environment variables:
 
-- `Lumen.exe -stop` – stop a running engine; `Lumen.exe -version` – print version.
-- `lumen-engine.exe -home <dir>` – use a custom data directory; `-version` – print version.
+- `Lumen.exe -stop` (or `./Lumen -stop`) – stop the running background worker; `-version` – print
+  version.
+- `Lumen.exe --engine-daemon -home <dir>` – run the background worker directly (normally started
+  automatically by the client).
 - `LUMEN_HOME` – overrides the data directory; `LUMEN_CORE_DIR` – overrides the `cores` directory.
+- `LUMEN_UI_BROWSER` (Linux) – overrides the browser executable used for the app window.
 
 API surface (all JSON, localhost only; `/api/health`, `/api/bootstrap` and `/api/session` are the
 only unauthenticated entry points and are protected by Host/Origin checks):
@@ -195,10 +210,13 @@ also rejected.
 
 Notes and limits:
 
-- **TUN mode needs administrator rights** (it creates a WinTUN adapter). System-proxy mode works
-  without elevation and covers applications that honour the Windows system proxy.
-- The UI window uses the installed Microsoft Edge (or Chrome). If neither exists, open the URL from
-  `engine.json` manually in any browser.
+- **Windows:** TUN mode needs administrator rights (it creates a WinTUN adapter). System-proxy
+  mode works without elevation and covers applications that honour the Windows system proxy.
+- **Linux:** the desktop client always uses TUN mode and must run as root (`sudo ./Lumen`).
+  Linux distribution packages may require `libcap` / a root launcher of your choice.
+- The app window uses a Chromium-based browser (`--app=` mode): Microsoft Edge or Chrome on
+  Windows; Chrome, Chromium, Edge or Brave on Linux, falling back to `xdg-open`. If no browser is
+  found, open the bootstrap URL printed by the client manually.
 - `warpscout` and `mihomo` are downloaded into `cores/` automatically if missing. Network access to
   GitHub is required for the first run or when the bundled cores are absent.
 
@@ -206,8 +224,9 @@ Notes and limits:
 
 | Package | Contents |
 | --- | --- |
-| Release asset `Lumen-Android-1.6.2.zip` | `Lumen-1.6.2-universal.apk` (all ABIs), `Lumen-1.6.2-arm64-v8a.apk`, `Lumen-1.6.2-armeabi-v7a.apk`, `Lumen-1.6.2-x86_64.apk` |
-| Release asset `Lumen-Desktop-win64.zip` | `Lumen.exe`, `lumen-engine.exe`, `cores/` (warpscout, mihomo, licenses), `README.txt` |
+| Release asset `Lumen-Android-1.6.3.zip` | `Lumen-1.6.3-universal.apk` (all ABIs), `Lumen-1.6.3-arm64-v8a.apk`, `Lumen-1.6.3-armeabi-v7a.apk`, `Lumen-1.6.3-x86_64.apk`, `Lumen-1.6.3-x86.apk` |
+| Release asset `Lumen-Desktop-win64.zip` | `Lumen.exe`, `cores/` (warpscout, mihomo, licenses), `README.txt` |
+| Release asset `Lumen-Desktop-linux-x64.zip` | `Lumen`, `cores/` (warpscout, mihomo, licenses), `README.txt` |
 
 Release APKs are signed with the project's release keystore, which is kept outside the repository
 and supplied through `keystore.properties` or the `LUMEN_STORE_*` / `LUMEN_KEY_*` environment

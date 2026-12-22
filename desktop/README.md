@@ -1,18 +1,25 @@
-# Lumen Desktop (Windows)
+# Lumen Desktop (Windows and Linux)
 
-Pure Go standard-library implementation: a launcher (`Lumen.exe`) and a background engine daemon
-(`lumen-engine.exe`) exposing a token-protected local HTTP API and the embedded UI.
+Pure Go standard-library implementation shipped as a **single client executable** (`Lumen.exe` on
+Windows, `Lumen` on Linux). On launch the client re-launches itself in a hidden background-worker
+mode (`--engine-daemon`) that exposes a token-protected local HTTP API and the embedded UI.
 
 ## Layout
 
 ```
 desktop/
 ├── go.mod
-├── main.go                       Lumen.exe: ensures the engine runs, opens the app window
-├── cmd/lumen-engine/main.go      lumen-engine.exe entry point
+├── main.go                       Client entry: ensures the worker runs, opens the app window
+├── platform_windows.go           Windows detached worker + Edge/Chrome app window
+├── platform_linux.go             Linux setsid worker + Chromium app window / xdg-open
+├── platform_other.go             Fallback platform helpers
+├── cmd/lumen-engine/main.go      Optional development entry point for the worker
 └── internal/
+    ├── daemon/                   Background worker: API, token, single-instance lock, lifecycle
     ├── engine/                   WARP account, endpoint scan, mihomo supervision, API
-    ├── winsys/                   Windows proxy registry, elevation check, process helpers
+    │   ├── cores_windows.go      Pinned Windows core URLs, sizes and SHA-256 hashes
+    │   └── cores_linux.go        Pinned Linux amd64 core URLs, sizes and SHA-256 hashes
+    ├── winsys/                   Windows proxy registry / elevation; Linux root check
     └── webui/
         ├── webui.go              go:embed of assets/
         └── assets/               index.html, style.css, i18n.js, app.js, logo.png
@@ -21,34 +28,40 @@ desktop/
 ## Build
 
 ```powershell
+# Windows
 $env:CGO_ENABLED = "0"
 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist\Lumen.exe .
-go build -trimpath -ldflags "-s -w" -o dist\lumen-engine.exe .\cmd\lumen-engine
 ```
 
-Copy `cores\warpscout.exe` and `cores\mihomo.exe` next to the executables (or let the engine fetch
-them from GitHub on first run).
+```bash
+# Linux amd64
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/Lumen .
+```
+
+Copy the matching `cores/warpscout` and `cores/mihomo` binaries (`warpscout.exe` / `mihomo.exe` on
+Windows) next to the client (or let the worker fetch them from GitHub on first run).
 
 ## Engine flow
 
-1. Launcher checks `engine.json` in the data directory and verifies the running engine through
-   `/api/health` (including its per-process `instance_id`). If the recorded PID is not alive it starts
-   `lumen-engine.exe` detached (no console window) and waits for `engine.json` to contain a fresh
-   port, token and `instance_id`.
-2. Engine acquires a single-instance lock (`lumen-engine.lock`), binds `127.0.0.1:<free port>`,
+1. The client checks `engine.json` in the data directory and verifies the running worker through
+   `/api/health` (including its per-process `instance_id`). If the worker is not running, the client
+   starts **itself** with `--engine-daemon -home <dir>` detached (no console window on Windows) and
+   waits for `engine.json` to contain a fresh port, token and `instance_id`.
+2. The worker acquires a single-instance lock (`lumen-engine.lock`), binds `127.0.0.1:<free port>`,
    atomically writes `engine.json`, and serves the embedded UI.
 3. On connect: ensure account (`warpscout register -a account.json`), ensure endpoint ranking
    (`warpscout scan -a account.json -p <proto> -P -stream-json -no-report`, cached 6 h), render the
-   mihomo config (with an ownership `secret`), start `mihomo.exe -f config.yaml` inside a Windows Job
-   Object, wait for the controller, probe latency through `/proxies/<name>/delay`, then verify real
-   egress through `/proxies/<name>` with `https://www.cloudflare.com/cdn-cgi/trace`.
-4. Apply the Windows system proxy (journal the original HKCU values in `proxy-backup.json` first)
-   unless TUN mode is selected. TUN mode requires administrator rights.
+   mihomo config (with an ownership `secret`), start `mihomo -f config.yaml` (inside a Windows Job
+   Object on Windows), wait for the controller, probe latency through `/proxies/<name>/delay`, then
+   verify real egress through `/proxies/<name>` with `https://www.cloudflare.com/cdn-cgi/trace`.
+4. On Windows, apply the system proxy (journal the original HKCU values in `proxy-backup.json`
+   first) unless TUN mode is selected; TUN mode requires administrator rights. On Linux, TUN mode is
+   always used and requires root (`sudo ./Lumen`).
 5. A 60-second health probe and child-process supervisor restart a failed mihomo; stale generations
    cannot write state after a reconnect.
-6. On disconnect, fatal data-plane exit or `/api/quit`, restore the original proxy settings only when
-   they still point to Lumen's own port, stop mihomo and remove `mihomo/config.yaml` (it contains
-   private keys).
+6. On disconnect, fatal data-plane exit or `/api/quit`, restore the original Windows proxy settings
+   only when they still point to Lumen's own port, stop mihomo and remove `mihomo/config.yaml` (it
+   contains private keys).
 
 ## API
 
@@ -82,9 +95,9 @@ JSON request bodies are limited to 1 MiB, require `application/json`, and reject
 
 ## Notes
 
-- `warpscout.exe` and `mihomo.exe` are pinned third-party binaries (versions, archive sizes and
-  SHA-256 checksums are verified on download and recorded in `cores/manifest.json`); their license
-  files are shipped in `cores/`.
-- The engine writes only to its data directory: `engine.json`, `lumen-engine.lock`, `account.json`,
+- `warpscout` and `mihomo` are pinned third-party binaries (versions, archive sizes and SHA-256
+  checksums are verified on download and recorded in `cores/manifest.json`); their license files are
+  shipped in `cores/`.
+- The worker writes only to its data directory: `engine.json`, `lumen-engine.lock`, `account.json`,
   `config.json`, `scan-cache.json`, `proxy-backup.json`, `mihomo/config.yaml`,
   `mihomo/controller.secret`, `cores/manifest.json` and `ui-profile/`.

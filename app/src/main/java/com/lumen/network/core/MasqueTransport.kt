@@ -34,28 +34,30 @@ data class MasqueProfile(
 class MasqueTransport(
     private val udpSocket: DatagramSocket?,
     private val udpPfd: ParcelFileDescriptor?,
-    private val tcpSocket: Socket?,
-    private val tcpPfd: ParcelFileDescriptor?
+    private val tcpSockets: List<Socket>,
+    private val tcpPfds: List<ParcelFileDescriptor>
 ) : AutoCloseable {
 
     val udpFd: Int get() = udpPfd?.fd ?: -1
-    val tcpFd: Int get() = tcpPfd?.fd ?: -1
+    val tcpFds: IntArray get() = tcpPfds.map { it.fd }.toIntArray()
 
     override fun close() {
-
         runCatching { udpPfd?.close() }
-        runCatching { tcpPfd?.close() }
         runCatching { udpSocket?.close() }
-        runCatching { tcpSocket?.close() }
+        tcpPfds.forEach { runCatching { it.close() } }
+        tcpSockets.forEach { runCatching { it.close() } }
     }
 
     companion object {
+        // A fresh protected socket is needed for every TCP dial: once connected, a socket
+        // cannot be reconnected to another gateway and dup'ing it shares that connection.
+        private const val TCP_POOL_SIZE = 32
 
         fun open(service: VpnService, wantTcp: Boolean = true): MasqueTransport? {
             var udp: DatagramSocket? = null
             var udpPfd: ParcelFileDescriptor? = null
-            var tcp: Socket? = null
-            var tcpPfd: ParcelFileDescriptor? = null
+            val tcpSockets = ArrayList<Socket>()
+            val tcpPfds = ArrayList<ParcelFileDescriptor>()
 
             runCatching {
                 val s = DatagramSocket()
@@ -67,24 +69,28 @@ class MasqueTransport(
                 }
             }
 
-            if (wantTcp) runCatching {
-
-                val s = Socket()
-                s.tcpNoDelay = true
-                if (service.protect(s)) {
-                    tcp = s
-                    tcpPfd = ParcelFileDescriptor.fromSocket(s)
-                } else {
-                    s.close()
+            if (wantTcp) {
+                repeat(TCP_POOL_SIZE) {
+                    runCatching {
+                        val s = Socket()
+                        s.tcpNoDelay = true
+                        if (service.protect(s)) {
+                            val pfd = ParcelFileDescriptor.fromSocket(s)
+                            tcpSockets.add(s)
+                            tcpPfds.add(pfd)
+                        } else {
+                            s.close()
+                        }
+                    }
                 }
             }
 
-            if (udpPfd == null && tcpPfd == null) {
+            if (udpPfd == null && tcpPfds.isEmpty()) {
                 runCatching { udp?.close() }
-                runCatching { tcp?.close() }
+                tcpSockets.forEach { runCatching { it.close() } }
                 return null
             }
-            return MasqueTransport(udp, udpPfd, tcp, tcpPfd)
+            return MasqueTransport(udp, udpPfd, tcpSockets, tcpPfds)
         }
     }
 }

@@ -6,14 +6,14 @@
 
 <p align="center">
   <strong>更安静地连接开放互联网。</strong><br>
-  面向 Android 与 Windows 桌面端的 Cloudflare WARP 客户端<br>
+  面向 Android、Windows 与 Linux 桌面端的 Cloudflare WARP 客户端<br>
   MASQUE HTTP/3 · MASQUE HTTP/2 · WireGuard · 11 种语言 · 9 套皮肤
 </p>
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Platform: Android 7.0+ | Windows 10/11" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11-green.svg">
-  <img alt="Version: 1.6.2" src="https://img.shields.io/badge/version-1.6.2-orange.svg">
+  <img alt="Platform: Android 7.0+ | Windows 10/11 | Linux x64" src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Windows%2010%2F11%20%7C%20Linux%20x64-green.svg">
+  <img alt="Version: 1.6.3" src="https://img.shields.io/badge/version-1.6.3-orange.svg">
   <a href="../../actions/workflows/android-release.yml"><img alt="Build: GitHub Actions" src="https://img.shields.io/badge/build-GitHub%20Actions-blue.svg"></a>
 </p>
 
@@ -33,10 +33,10 @@
 
 ---
 
-Lumen 是一款面向 **Android** 与 **Windows 桌面端**的开源 Cloudflare WARP 客户端。它通过 MASQUE（HTTP/3 与 HTTP/2）或 WireGuard 将设备流量转发到 Cloudflare 的 WARP 出口，使用 Cloudflare 免费的 WARP 服务。它只是客户端：不销售、不托管，也不运营任何代理、节点、订阅或网络接入服务。
+Lumen 是一款面向 **Android**、**Windows 与 Linux 桌面端**的开源 Cloudflare WARP 客户端。它通过 MASQUE（HTTP/3 与 HTTP/2）或 WireGuard 将设备流量转发到 Cloudflare 的 WARP 出口，使用 Cloudflare 免费的 WARP 服务。它只是客户端：不销售、不托管，也不运营任何代理、节点、订阅或网络接入服务。
 
 - **Android 应用** – Kotlin + Jetpack Compose，Go 数据面引擎以 `liblumenengine.so` 形式随应用提供（MASQUE H3/H2 + WireGuard + AmneziaWG 集成在一个引擎中）。
-- **Windows 桌面应用** – 小巧的原生启动器（`Lumen.exe`）加上**独立的后台引擎进程**（`lumen-engine.exe`），后者提供令牌保护的本地 HTTP API 并托管内嵌界面。界面从不直接操作网络栈，只与引擎 API 通信。
+- **桌面应用（Windows 与 Linux）** – 单一原生可执行文件（Windows 为 `Lumen.exe`，Linux 为 `Lumen`）。启动后以隐藏的 `--engine-daemon` 模式重新启动自身作为独立后台工作进程，提供令牌保护的本地 HTTP API 并托管内嵌界面；界面从不直接操作网络栈，只与后台工作进程 API 通信。不再随包分发独立的引擎可执行文件。
 
 ## 功能亮点
 
@@ -49,7 +49,7 @@ Lumen 是一款面向 **Android** 与 **Windows 桌面端**的开源 Cloudflare 
 
 ## 构建
 
-Android 端需要 JDK 17 与 Android SDK 35；Windows 桌面端需要 Windows 10/11 x64 与 Go 1.26。完整步骤与 API 说明见[英文 README](README.md)。
+Android 端需要 JDK 17 与 Android SDK 35；Windows/Linux 桌面端需要 Go 1.26（Linux 为 x64，TUN 模式需 root）。完整步骤与 API 说明见[英文 README](README.md)。
 
 ## 许可
 
