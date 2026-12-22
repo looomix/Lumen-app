@@ -45,6 +45,9 @@
 - Linux: `Lumen` (single executable), background worker via `--engine-daemon`, TUN mode (root),
   app window via Chromium-based browser `--app=` or `xdg-open`.
 - Pinned `warpscout` 0.19.0 and `mihomo` 1.19.35 downloads with archive size/SHA-256 verification.
+- Bundled `cores/` binaries are verified offline against pinned executable SHA-256 and size, so the
+  packaged desktop client works even when GitHub is unreachable and does not try to re-download
+  cores that ship with the release.
 
 ## Android
 

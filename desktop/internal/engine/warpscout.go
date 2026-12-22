@@ -35,6 +35,8 @@ type coreSpec struct {
 	ArchiveSHA  string
 	ArchiveKind string
 	ExeName     string
+	ExeSize     int64
+	ExeSHA      string
 	Dst         string
 	MaxExeSize  int64
 }
@@ -124,6 +126,12 @@ func (e *Engine) ensureCores(ctx context.Context) error {
 		if coreInstallValid(spec, entry) {
 			continue
 		}
+		if newEntry, ok := e.bundledCoreEntry(spec); ok {
+			manifest.Cores[spec.Key] = newEntry
+			changed = true
+			e.logs.Infof("%s verified from bundled cores (sha256 %s...)", spec.DisplayName, newEntry.ExeSHA[:12])
+			continue
+		}
 		e.logs.Infof("Verifying and installing %s v%s...", spec.DisplayName, spec.Version)
 		newEntry, err := downloadZipExe(ctx, spec)
 		if err != nil {
@@ -137,6 +145,55 @@ func (e *Engine) ensureCores(ctx context.Context) error {
 		e.saveCoreManifest(manifest)
 	}
 	return nil
+}
+
+// bundledCoreEntry accepts a sidecar binary already shipped with the client or
+// placed next to the executable, provided it exactly matches the pinned build.
+// This lets the packaged desktop client work offline without downloading cores.
+func (e *Engine) bundledCoreEntry(spec coreSpec) (coreManifestEntry, bool) {
+	if spec.ExeSize <= 0 || spec.ExeSHA == "" {
+		return coreManifestEntry{}, false
+	}
+	entry := coreManifestEntry{
+		Version:    spec.Version,
+		ArchiveSHA: spec.ArchiveSHA,
+		ExeSHA:     spec.ExeSHA,
+		ExeSize:    spec.ExeSize,
+	}
+	candidates := []string{spec.Dst}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "cores", spec.ExeName),
+			filepath.Join(exeDir, "core", spec.ExeName),
+		)
+	}
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		st, err := os.Stat(candidate)
+		if err != nil || st.IsDir() || st.Size() != spec.ExeSize {
+			continue
+		}
+		sum, size, err := verifyFileSHA(candidate)
+		if err != nil || size != spec.ExeSize || sum != spec.ExeSHA {
+			continue
+		}
+		if candidate != spec.Dst {
+			f, err := os.Open(candidate)
+			if err != nil {
+				continue
+			}
+			_, _, copyErr := writeCoreExe(f, spec)
+			f.Close()
+			if copyErr != nil {
+				continue
+			}
+		}
+		return entry, true
+	}
+	return coreManifestEntry{}, false
 }
 
 func downloadZipExe(ctx context.Context, spec coreSpec) (coreManifestEntry, error) {

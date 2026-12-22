@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,5 +139,31 @@ func TestLogBufferDedupWindow(t *testing.T) {
 	lines := b.Tail(10)
 	if len(lines) != 2 || !strings.Contains(lines[1].Msg, "repeated 3 times") {
 		t.Fatalf("expected repeated summary, got %+v", lines)
+	}
+}
+
+func TestBundledCoreEntry(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "warpscout")
+	payload := []byte("pinned-bundled-core")
+	if err := os.WriteFile(dst, payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(payload)
+	spec := coreSpec{
+		Key: "warpscout", Version: "1.0.0", ArchiveSHA: "archive",
+		ExeName: "warpscout", ExeSize: int64(len(payload)), ExeSHA: hex.EncodeToString(sum[:]),
+		Dst: dst, MaxExeSize: 1 << 20,
+	}
+	e := &Engine{coreDir: dir, logs: newLogBuffer(10)}
+	entry, ok := e.bundledCoreEntry(spec)
+	if !ok || entry.ExeSHA != spec.ExeSHA || entry.ExeSize != spec.ExeSize {
+		t.Fatalf("bundled core was not accepted: ok=%v entry=%+v", ok, entry)
+	}
+	if err := os.WriteFile(dst, []byte("tampered"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.bundledCoreEntry(spec); ok {
+		t.Fatalf("tampered bundled core must be rejected")
 	}
 }
