@@ -94,10 +94,16 @@ func renderMihomoConfig(proto, endpoint string, acct *account, st Settings, cont
 	if controllerSecret != "" {
 		fmt.Fprintf(&b, "secret: %q\n", controllerSecret)
 	}
+	nameserver := strings.TrimSpace(st.DNS)
+	if nameserver == "" {
+		nameserver = "1.1.1.1"
+	}
 	b.WriteString("dns:\n  enable: true\n  respect-rules: true\n")
 	fmt.Fprintf(&b, "  ipv6: %t\n", v6)
+	b.WriteString("  proxy-server-nameserver:\n")
+	fmt.Fprintf(&b, "    - %s\n", nameserver)
 	b.WriteString("  nameserver:\n")
-	fmt.Fprintf(&b, "    - %s\n", st.DNS)
+	fmt.Fprintf(&b, "    - %s\n", nameserver)
 
 	b.WriteString("proxies:\n")
 	name := proxyDisplayName(proto)

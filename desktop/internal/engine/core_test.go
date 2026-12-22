@@ -167,3 +167,23 @@ func TestBundledCoreEntry(t *testing.T) {
 		t.Fatalf("tampered bundled core must be rejected")
 	}
 }
+
+func TestRenderMihomoConfigSetsProxyServerNameserver(t *testing.T) {
+	acct := &account{PrivateKey: "priv", PeerPublicKey: "pub", IPv4: "172.16.0.2/32"}
+	st := Settings{Mode: ModeSystemProxy, DNS: "1.1.1.1", MTU: 1280, MixedPort: 7897, APIPort: 9097}
+	cfg, err := renderMihomoConfig(ProtoWG, "162.159.192.1:2408", acct, st, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cfg, "  proxy-server-nameserver:\n    - 1.1.1.1\n") {
+		t.Fatalf("config missing proxy-server-nameserver:\n%s", cfg)
+	}
+	st.DNS = "   "
+	cfg, err = renderMihomoConfig(ProtoWG, "162.159.192.1:2408", acct, st, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cfg, "  proxy-server-nameserver:\n    - 1.1.1.1\n") {
+		t.Fatalf("blank DNS did not fall back to proxy-server-nameserver:\n%s", cfg)
+	}
+}
